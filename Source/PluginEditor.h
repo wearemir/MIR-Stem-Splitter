@@ -2,11 +2,12 @@
 #include <JuceHeader.h>
 #include "PluginProcessor.h"
 
-class MIRStemSplitterAudioProcessorEditor final : public juce::AudioProcessorEditor
+class MIRStemSplitterAudioProcessorEditor final : public juce::AudioProcessorEditor,
+                                                   private juce::Timer
 {
 public:
     explicit MIRStemSplitterAudioProcessorEditor (MIRStemSplitterAudioProcessor&);
-    ~MIRStemSplitterAudioProcessorEditor() override = default;
+    ~MIRStemSplitterAudioProcessorEditor() override;
     void paint (juce::Graphics&) override;
     void resized() override;
 
@@ -14,13 +15,21 @@ private:
     MIRStemSplitterAudioProcessor& audioProcessor;
     juce::TextButton loadButton { "LOAD AUDIO" };
     juce::TextButton separateButton { "SEPARATE" };
-    juce::TextButton exportButton { "EXPORT STEMS" };
+    juce::TextButton exportButton { "OPEN STEM FOLDER" };
     juce::ComboBox qualityBox;
     juce::Label inputLabel, statusLabel;
-    juce::FileChooser chooser { "Choose audio file", {}, "*.wav;*.aif;*.aiff;*.flac;*.mp3" };
-    juce::String statusText { "READY  |  VST3 SHELL - AI ENGINE NOT YET CONNECTED" };
+    juce::FileChooser chooser { "Choose audio file", {}, "*.wav;*.aif;*.aiff;*.flac;*.mp3;*.ogg" };
+
+    juce::File selectedAudioFile;
+    juce::File outputFolder;
+    juce::ChildProcess workerProcess;
+    juce::String workerOutput;
 
     void chooseAudio();
     void startSeparation();
+    void timerCallback() override;
+    juce::File findWorkerExecutable() const;
+    bool allStemsExist() const;
+
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MIRStemSplitterAudioProcessorEditor)
 };
