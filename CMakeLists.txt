@@ -28,6 +28,8 @@ juce_add_plugin(MIRStemSplitter
 
 juce_generate_juce_header(MIRStemSplitter)
 
+juce_add_binary_data(MIRBrandAssets SOURCES Resources/mir_logo.svg)
+
 target_sources(MIRStemSplitter PRIVATE
   Source/PluginProcessor.cpp
   Source/PluginEditor.cpp
@@ -40,6 +42,7 @@ target_compile_definitions(MIRStemSplitter PUBLIC
   JUCE_VST3_CAN_REPLACE_VST2=0
 )
 target_link_libraries(MIRStemSplitter PRIVATE
+  MIRBrandAssets
   juce::juce_audio_utils
   juce::juce_audio_processors
   juce::juce_dsp
