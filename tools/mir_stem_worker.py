@@ -101,7 +101,7 @@ def test_wav_backend() -> str:
 
 def make_demucs_args(input_file: Path, work_dir: Path, device: str, quality: str) -> list[str]:
     if quality == "fast":
-        model, segment, shifts, overlap = "mdx_q", "8", "0", "0.10"
+        model, segment, shifts, overlap = "mdx_q", "6", "0", "0.05"
     elif quality == "maximum":
         model, segment, shifts, overlap = "htdemucs", "6", "1", "0.25"
     else:
