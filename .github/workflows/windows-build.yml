@@ -35,13 +35,38 @@ jobs:
 
       - name: Install Demucs and packaging tools
         shell: pwsh
-        run: python -m pip install numpy==1.26.4 demucs==4.0.1 diffq pyinstaller==6.11.1 imageio-ffmpeg==0.5.1
+        run: python -m pip install numpy==1.26.4 demucs==4.0.1 diffq pyinstaller==6.11.1
 
-      - name: Package the MIR AI worker
+      - name: Package the MIR AI worker and add FFmpeg tools
         shell: pwsh
         run: |
-          pyinstaller --noconfirm --clean --onedir --console --name MIRStemWorker --collect-all torch --collect-all torchaudio --collect-all numpy --collect-all demucs --collect-all diffq --collect-all dora --collect-all julius --collect-all openunmix --collect-all lameenc --collect-all imageio_ffmpeg --hidden-import=numpy.core.multiarray tools/mir_stem_worker.py
+          pyinstaller --noconfirm --clean --onedir --console --name MIRStemWorker --collect-all torch --collect-all torchaudio --collect-all numpy --collect-all demucs --collect-all diffq --collect-all dora --collect-all julius --collect-all openunmix --collect-all lameenc --hidden-import=numpy.core.multiarray tools/mir_stem_worker.py
           if ($LASTEXITCODE -ne 0) { throw "PyInstaller failed." }
+
+          # Demucs requires BOTH ffmpeg.exe (decode) and ffprobe.exe (metadata).
+          # Use the upstream LGPL shared build and ship its complete bin folder.
+          $archive = Join-Path $env:RUNNER_TEMP "ffmpeg-lgpl.zip"
+          $extract = Join-Path $env:RUNNER_TEMP "ffmpeg-lgpl"
+          $url = "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/latest/ffmpeg-n9.1-latest-win64-lgpl-shared-9.1.zip"
+          Invoke-WebRequest -Uri $url -OutFile $archive
+          Expand-Archive -LiteralPath $archive -DestinationPath $extract -Force
+
+          $ffmpeg = Get-ChildItem -Path $extract -Filter "ffmpeg.exe" -File -Recurse | Select-Object -First 1
+          $ffprobe = Get-ChildItem -Path $extract -Filter "ffprobe.exe" -File -Recurse | Select-Object -First 1
+          if (-not $ffmpeg -or -not $ffprobe) { throw "The FFmpeg archive did not contain both ffmpeg.exe and ffprobe.exe." }
+          if ($ffmpeg.DirectoryName -ne $ffprobe.DirectoryName) { throw "FFmpeg tools were not found in the same bin directory." }
+
+          Copy-Item -Path (Join-Path $ffmpeg.DirectoryName "*") -Destination "dist/MIRStemWorker" -Recurse -Force
+          if (-not (Test-Path "dist/MIRStemWorker/ffmpeg.exe")) { throw "Bundled ffmpeg.exe is missing." }
+          if (-not (Test-Path "dist/MIRStemWorker/ffprobe.exe")) { throw "Bundled ffprobe.exe is missing." }
+
+          @"
+          MIR Stem Splitter includes the FFmpeg 9.1 Windows x64 LGPL shared build.
+          Upstream build project: https://github.com/FFmpeg-Builds/FFmpeg-Builds
+          FFmpeg source: https://github.com/FFmpeg/FFmpeg/tree/n9.1
+          License and notices: see the FFmpeg source repository and the LGPL license.
+          "@ | Set-Content -Path "dist/MIRStemWorker/FFMPEG-LICENSE-AND-SOURCE.txt" -Encoding UTF8
+
           & "dist/MIRStemWorker/MIRStemWorker.exe" --self-test
           if ($LASTEXITCODE -ne 0) { throw "MIR AI worker self-test failed." }
 
@@ -87,6 +112,8 @@ jobs:
           Copy-Item -Path "dist/MIRStemWorker/*" -Destination $workerDest -Recurse -Force
 
           if (-not (Test-Path "$workerDest/MIRStemWorker.exe")) { throw "MIRStemWorker.exe missing from installer." }
+          if (-not (Test-Path "$workerDest/ffmpeg.exe")) { throw "ffmpeg.exe missing from installer." }
+          if (-not (Test-Path "$workerDest/ffprobe.exe")) { throw "ffprobe.exe missing from installer." }
 
       - name: Install Inno Setup
         shell: pwsh
