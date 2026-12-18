@@ -33,6 +33,59 @@ namespace
         g.setColour (c.withAlpha (0.88f));
         g.strokePath (p, juce::PathStrokeType (1.35f));
     }
+    struct EditorLayout
+    {
+        juce::Rectangle<int> header, fileBar, controlsPanel;
+        juce::Rectangle<int> loadButton, inputLabel, qualityBox;
+        juce::Rectangle<int> separateButton, exportButton, statusLabel;
+        std::array<juce::Rectangle<int>, 4> stemRows;
+    };
+
+    EditorLayout makeEditorLayout (juce::Rectangle<int> bounds)
+    {
+        EditorLayout layout;
+        const int width = bounds.getWidth();
+        const int height = bounds.getHeight();
+        const int margin = juce::jmax (14, juce::roundToInt (width * 0.02f));
+
+        const int headerHeight = juce::jlimit (96, 148, juce::roundToInt (height * 0.20f));
+        const int controlsHeight = juce::jlimit (108, 136, juce::roundToInt (height * 0.23f));
+        const int panelY = juce::jmax (headerHeight + 190, height - controlsHeight - 12);
+
+        layout.header = { 0, 0, width, headerHeight };
+        layout.fileBar = { margin, headerHeight + 10, width - 2 * margin, 36 };
+        layout.controlsPanel = { margin, panelY, width - 2 * margin, height - panelY - 12 };
+
+        const int loadWidth = juce::jmin (145, juce::jmax (104, width / 6));
+        const int qualityWidth = juce::jmin (240, juce::jmax (150, width / 4));
+        const int loadX = margin + 2;
+        const int qualityX = width - margin - qualityWidth - 2;
+        layout.loadButton = { loadX, layout.fileBar.getY(), loadWidth, 36 };
+        layout.qualityBox = { qualityX, layout.fileBar.getY(), qualityWidth, 36 };
+        const int labelX = layout.loadButton.getRight() + 12;
+        layout.inputLabel = { labelX, layout.fileBar.getY(),
+                              juce::jmax (40, qualityX - labelX - 12), 36 };
+
+        const int stemTop = layout.fileBar.getBottom() + 18;
+        const int stemBottom = layout.controlsPanel.getY() - 12;
+        const int stemGap = juce::jlimit (3, 6, juce::roundToInt (height * 0.009f));
+        const int rowHeight = juce::jmax (24, (stemBottom - stemTop - 3 * stemGap) / 4);
+        for (int i = 0; i < 4; ++i)
+            layout.stemRows[(size_t) i] = { margin + 2, stemTop + i * (rowHeight + stemGap),
+                                            width - 2 * margin - 4, rowHeight };
+
+        const auto panel = layout.controlsPanel;
+        const int buttonHeight = juce::jlimit (36, 46, panel.getHeight() / 3);
+        const int buttonY = panel.getY() + 30;
+        const int buttonWidth = juce::jmin (220, juce::jmax (150, width / 5));
+        const int exportWidth = juce::jmin (205, juce::jmax (150, width / 5));
+        layout.separateButton = { (width - buttonWidth) / 2, buttonY, buttonWidth, buttonHeight };
+        layout.exportButton = { width - margin - exportWidth - 8, buttonY, exportWidth, buttonHeight };
+        layout.statusLabel = { panel.getX() + 18, panel.getBottom() - 26,
+                               panel.getWidth() - 36, 18 };
+        return layout;
+    }
+
 }
 
 MIRStemSplitterAudioProcessorEditor::MIRStemSplitterAudioProcessorEditor
@@ -256,64 +309,65 @@ void MIRStemSplitterAudioProcessorEditor::timerCallback()
 void MIRStemSplitterAudioProcessorEditor::paint (juce::Graphics& g)
 {
     g.fillAll (bg);
-    auto area = getLocalBounds().toFloat();
+    const auto layout = makeEditorLayout (getLocalBounds());
 
-    // Minimal monochrome header with the MIR mark as the centrepiece.
-    auto header = area.removeFromTop (148.0f);
+    // Monochrome header and centred MIR mark.
     g.setColour (juce::Colour (0xff090909));
-    g.fillRect (header);
+    g.fillRect (layout.header);
     g.setColour (border);
-    g.drawHorizontalLine ((int) header.getBottom() - 1, 20.0f, getWidth() - 20.0f);
+    g.drawHorizontalLine (layout.header.getBottom() - 1, 18.0f, (float) getWidth() - 18.0f);
 
     if (logoDrawable != nullptr)
-        logoDrawable->drawWithin (g,
-            juce::Rectangle<float> (header.getCentreX() - 78.0f, header.getY() + 4.0f, 156.0f, 136.0f),
+    {
+        const auto logoArea = layout.header.reduced (layout.header.getWidth() / 2 - 76, 5);
+        logoDrawable->drawWithin (g, logoArea.toFloat(),
             juce::RectanglePlacement::centred | juce::RectanglePlacement::onlyReduceInSize, 1.0f);
+    }
 
     g.setColour (muted);
     g.setFont (juce::Font (11.5f, juce::Font::bold));
-    g.drawText ("MIR  /  STEM SPLITTER", 26, 18, 230, 20, juce::Justification::left);
-    g.drawText ("VST3  /  FOUR STEMS", getWidth() - 256, 18, 230, 20, juce::Justification::right);
+    g.drawText ("MIR  /  STEM SPLITTER", 22, 8, 230, 18, juce::Justification::left);
+    g.drawText ("VST3  /  FOUR STEMS", getWidth() - 252, 8, 230, 18, juce::Justification::right);
 
-    auto frame = getLocalBounds().reduced (20);
-    frame.removeFromTop (148);
     g.setColour (border);
-    g.drawRoundedRectangle (frame.toFloat(), 9.0f, 1.2f);
+    g.drawRoundedRectangle (layout.controlsPanel.toFloat(), 8.0f, 1.1f);
+    g.setColour (panel);
+    g.fillRoundedRectangle (layout.controlsPanel.toFloat(), 8.0f);
+    // Re-draw the outline above the panel fill.
+    g.setColour (border);
+    g.drawRoundedRectangle (layout.controlsPanel.toFloat(), 8.0f, 1.1f);
 
-    // Four restrained grey waveforms on individual dark lanes.
+    g.setColour (white);
+    g.setFont (juce::Font (12.0f, juce::Font::bold));
+    g.drawText ("AI STEM SEPARATION",
+                layout.controlsPanel.getX() + 18, layout.controlsPanel.getY() + 8,
+                260, 18, juce::Justification::left);
+
     const juce::String names[] { "VOCALS", "DRUMS", "BASS", "OTHER" };
     for (int i = 0; i < 4; ++i)
     {
-        auto row = juce::Rectangle<int> (26, 242 + i * 66, getWidth() - 52, 61).reduced (2, 2);
+        auto row = layout.stemRows[(size_t) i];
         g.setColour (panel);
         g.fillRoundedRectangle (row.toFloat(), 5.0f);
         g.setColour (trackColours[i]);
-        g.fillRoundedRectangle (juce::Rectangle<float> ((float) row.getX(), (float) row.getY(), 4.0f,
-                                                        (float) row.getHeight()), 2.0f);
-        g.setFont (juce::Font (16.0f, juce::Font::bold));
-        g.setColour (trackColours[i]);
-        g.drawText (names[i], row.getX() + 22, row.getY(), 112, row.getHeight(),
+        g.fillRoundedRectangle (juce::Rectangle<float> ((float) row.getX(), (float) row.getY(),
+                                                        4.0f, (float) row.getHeight()), 2.0f);
+        g.setFont (juce::Font (juce::jlimit (12.0f, 16.0f, row.getHeight() * 0.28f),
+                               juce::Font::bold));
+        g.drawText (names[i], row.getX() + 18, row.getY(), 112, row.getHeight(),
                     juce::Justification::centredLeft);
-        drawWave (g, row.toFloat().withTrimmedLeft (148).reduced (2.0f, 10.0f),
+        drawWave (g, row.toFloat().withTrimmedLeft (138).reduced (2.0f, 6.0f),
                   trackColours[i], i + 1);
     }
-
-    // Dedicated controls panel.
-    g.setColour (panel);
-    g.fillRoundedRectangle (24.0f, 520.0f, (float) getWidth() - 48.0f, 136.0f, 8.0f);
-    g.setColour (border);
-    g.drawRoundedRectangle (24.0f, 520.0f, (float) getWidth() - 48.0f, 136.0f, 8.0f, 1.1f);
-    g.setColour (white);
-    g.setFont (juce::Font (12.0f, juce::Font::bold));
-    g.drawText ("AI STEM SEPARATION", 42, 529, 260, 22, juce::Justification::left);
 }
 
 void MIRStemSplitterAudioProcessorEditor::resized()
 {
-    loadButton.setBounds (36, 178, 145, 38);
-    inputLabel.setBounds (194, 178, 510, 38);
-    qualityBox.setBounds (760, 178, 240, 38);
-    separateButton.setBounds (350, 562, 220, 46);
-    exportButton.setBounds (778, 562, 205, 46);
-    statusLabel.setBounds (42, 619, 700, 22);
+    const auto layout = makeEditorLayout (getLocalBounds());
+    loadButton.setBounds (layout.loadButton);
+    inputLabel.setBounds (layout.inputLabel);
+    qualityBox.setBounds (layout.qualityBox);
+    separateButton.setBounds (layout.separateButton);
+    exportButton.setBounds (layout.exportButton);
+    statusLabel.setBounds (layout.statusLabel);
 }
