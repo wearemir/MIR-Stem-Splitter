@@ -23,10 +23,12 @@ namespace
     {
         juce::Path p;
         const auto mid = r.getCentreY();
+        const auto maxAmplitude = juce::jmax (2.0f, r.getHeight() * 0.40f);
         p.startNewSubPath (r.getX(), mid);
         for (int x = 0; x < (int) r.getWidth(); x += 3)
         {
-            const auto a = 4.0f + (float) ((x * (seed + 3) + seed * 17) % 29);
+            const auto sample = (float) ((x * (seed + 3) + seed * 17) % 100) / 100.0f;
+            const auto a = 1.5f + sample * maxAmplitude;
             p.lineTo (r.getX() + (float) x, mid - a);
             p.lineTo (r.getX() + (float) x + 1.0f, mid + a);
         }
