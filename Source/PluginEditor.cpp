@@ -156,6 +156,7 @@ MIRStemSplitterAudioProcessorEditor::MIRStemSplitterAudioProcessorEditor
 MIRStemSplitterAudioProcessorEditor::~MIRStemSplitterAudioProcessorEditor()
 {
     stopTimer();
+    audioThumbnail.removeChangeListener (this);
     // Do not leave a detached AI worker running if the plugin window is closed.
     if (workerProcess.isRunning())
         workerProcess.kill();
