@@ -26,7 +26,7 @@ jobs:
       - name: Set up Python for the offline AI worker
         uses: actions/setup-python@v5
         with:
-          python-version: "3.10.13"
+          python-version: "3.10"
           architecture: x64
 
       - name: Install CUDA-enabled PyTorch
