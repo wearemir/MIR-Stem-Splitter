@@ -1,10 +1,5 @@
 #!/usr/bin/env python3
-"""MIR Stem Worker: offline four-stem separation using Demucs.
-
-This process is launched by the MIR VST3. It keeps heavy ML dependencies out
-of the DAW's audio process and writes four 24-bit WAV files to the chosen
-output directory.
-"""
+"""MIR Stem Worker: offline four-stem separation using Demucs."""
 from __future__ import annotations
 
 import argparse
@@ -15,7 +10,6 @@ import sys
 import tempfile
 import traceback
 from pathlib import Path
-
 
 STEMS = ("vocals", "drums", "bass", "other")
 DISPLAY_NAMES = {
@@ -30,35 +24,37 @@ def emit(message: str) -> None:
     print(f"MIR_STATUS: {message}", flush=True)
 
 
-def configure_ffmpeg() -> str:
-    """Expose imageio-ffmpeg's versioned binary as ffmpeg.exe on Windows.
+def configure_ffmpeg() -> tuple[str, str]:
+    """Locate the paired FFmpeg and FFprobe tools required by Demucs.
 
-    Demucs locates FFmpeg by executable name. imageio-ffmpeg ships the same
-    executable under a versioned filename, which is not discoverable as
-    'ffmpeg' through PATH. Copy it to a writable temp runtime folder.
+    Demucs calls ffprobe to inspect the input and ffmpeg to decode it.
+    imageio-ffmpeg only ships the ffmpeg executable, so the installer now
+    bundles the complete LGPL shared build beside MIRStemWorker.exe.
     """
-    import imageio_ffmpeg
+    if getattr(sys, "frozen", False):
+        app_dir = Path(sys.executable).resolve().parent
+    else:
+        app_dir = Path(__file__).resolve().parent
 
-    bundled_exe = Path(imageio_ffmpeg.get_ffmpeg_exe())
-    if not bundled_exe.is_file():
-        raise FileNotFoundError(f"Bundled FFmpeg executable not found: {bundled_exe}")
+    # Prefer the self-contained tools shipped beside the worker.
+    os.environ["PATH"] = str(app_dir) + os.pathsep + os.environ.get("PATH", "")
+    ffmpeg = shutil.which("ffmpeg")
+    ffprobe = shutil.which("ffprobe")
 
-    runtime_dir = Path(tempfile.gettempdir()) / "MIR_StemSplitter_Runtime"
-    runtime_dir.mkdir(parents=True, exist_ok=True)
-    ffmpeg_exe = runtime_dir / "ffmpeg.exe"
+    if not ffmpeg or not ffprobe:
+        raise FileNotFoundError(
+            "MIR requires both ffmpeg.exe and ffprobe.exe. "
+            f"Worker folder: {app_dir}. "
+            f"Found ffmpeg={ffmpeg!r}, ffprobe={ffprobe!r}."
+        )
 
-    if (
-        not ffmpeg_exe.is_file()
-        or ffmpeg_exe.stat().st_size != bundled_exe.stat().st_size
-        or ffmpeg_exe.stat().st_mtime < bundled_exe.stat().st_mtime
-    ):
-        shutil.copy2(bundled_exe, ffmpeg_exe)
-
-    os.environ["PATH"] = str(runtime_dir) + os.pathsep + os.environ.get("PATH", "")
-    resolved = shutil.which("ffmpeg")
-    if not resolved:
-        raise RuntimeError(f"FFmpeg was copied but is not discoverable on PATH: {ffmpeg_exe}")
-    return resolved
+    # Verify both executables can actually start before launching Demucs.
+    import subprocess
+    subprocess.run([ffmpeg, "-version"], check=True, stdout=subprocess.DEVNULL,
+                   stderr=subprocess.DEVNULL)
+    subprocess.run([ffprobe, "-version"], check=True, stdout=subprocess.DEVNULL,
+                   stderr=subprocess.DEVNULL)
+    return ffmpeg, ffprobe
 
 
 def make_demucs_args(input_file: Path, work_dir: Path, device: str, quality: str) -> list[str]:
@@ -67,20 +63,12 @@ def make_demucs_args(input_file: Path, work_dir: Path, device: str, quality: str
     elif quality == "maximum":
         model, segment, shifts, overlap = "htdemucs", "6", "1", "0.25"
     else:
-        # Quantized MDX is the lower-memory four-stem model recommended for
-        # smaller systems. A segmented run reduces the GTX 1050 Ti VRAM load.
         model, segment, shifts, overlap = "mdx_q", "8", "1", "0.20"
 
     return [
-        "-n", model,
-        "-d", device,
-        "--segment", segment,
-        "--shifts", shifts,
-        "--overlap", overlap,
-        "--int24",
-        "--clip-mode", "clamp",
-        "--out", str(work_dir),
-        str(input_file),
+        "-n", model, "-d", device, "--segment", segment, "--shifts", shifts,
+        "--overlap", overlap, "--int24", "--clip-mode", "clamp",
+        "--out", str(work_dir), str(input_file),
     ]
 
 
@@ -88,16 +76,12 @@ def run_demucs(input_file: Path, work_dir: Path, quality: str) -> tuple[str, str
     import torch
     import demucs.separate
 
-    # Keep CPU use reasonable on 16 GB consumer systems.
     torch.set_num_threads(max(1, min(4, (os.cpu_count() or 2) - 1)))
-
     requested_device = "cuda" if torch.cuda.is_available() else "cpu"
     emit(f"Preparing Demucs ({quality}) on {requested_device.upper()}")
-
     args = make_demucs_args(input_file, work_dir, requested_device, quality)
 
     def invoke_demucs(cli_args: list[str]) -> None:
-        # Demucs 4.0.1 exposes its CLI through main() and parses sys.argv.
         previous_argv = sys.argv
         try:
             sys.argv = ["demucs", *cli_args]
@@ -109,8 +93,6 @@ def run_demucs(input_file: Path, work_dir: Path, quality: str) -> tuple[str, str
         invoke_demucs(args)
         return args[args.index("-n") + 1], requested_device
     except RuntimeError as exc:
-        # Old GPUs and small VRAM can fail at runtime even when CUDA is visible.
-        # Retry on CPU rather than failing the entire separation.
         if requested_device != "cuda":
             raise
         emit(f"GPU memory/compatibility issue; retrying on CPU ({exc})")
@@ -134,13 +116,14 @@ def main() -> int:
     args = parser.parse_args()
 
     if args.self_test:
+        ffmpeg_path, ffprobe_path = configure_ffmpeg()
         import torch
         import demucs.separate
-        ffmpeg_path = configure_ffmpeg()
         print("MIR_WORKER_OK", flush=True)
         print("torch=" + torch.__version__, flush=True)
         print("cuda_available=" + str(torch.cuda.is_available()), flush=True)
         print("ffmpeg=" + ffmpeg_path, flush=True)
+        print("ffprobe=" + ffprobe_path, flush=True)
         return 0
 
     if args.input is None or args.output is None:
@@ -156,10 +139,9 @@ def main() -> int:
         return 2
 
     try:
-        # Ensure the bundled FFmpeg executable is discoverable before Demucs
-        # attempts to decode the user's audio file.
-        ffmpeg_path = configure_ffmpeg()
-        emit(f"Using bundled FFmpeg: {ffmpeg_path}")
+        ffmpeg_path, ffprobe_path = configure_ffmpeg()
+        emit(f"Using FFmpeg: {ffmpeg_path}")
+        emit(f"Using FFprobe: {ffprobe_path}")
 
         for name in DISPLAY_NAMES.values():
             old_file = output_dir / name
@@ -174,12 +156,11 @@ def main() -> int:
             model, device = run_demucs(input_file, work_dir, args.quality)
 
             track_folder = work_dir / model / input_file.stem
-            # Demucs writes <output>/<model>/<track>/<stem>.wav by default.
-            found = {}
-            for wav in track_folder.glob("*.wav"):
-                if wav.stem.lower() in STEMS:
-                    found[wav.stem.lower()] = wav
-
+            found = {
+                wav.stem.lower(): wav
+                for wav in track_folder.glob("*.wav")
+                if wav.stem.lower() in STEMS
+            }
             missing = [stem for stem in STEMS if stem not in found]
             if missing:
                 raise RuntimeError(
