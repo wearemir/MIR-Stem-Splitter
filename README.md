@@ -1,38 +1,42 @@
 # MIR Stem Splitter (VST3)
 
-MIR-branded JUCE VST3 project for FL Studio on Windows x64.
+MIR-branded JUCE VST3 and offline AI companion worker for FL Studio on Windows x64.
 
-## Current prototype status
+## Current development state
 
-This repository currently builds a **VST3 interface shell**. It passes audio through transparently and displays the MIR sunset-themed interface with four stem lanes.
+The repository now contains:
+- A JUCE VST3 plugin with the MIR sunset interface and embedded MIR logo.
+- A VST3 **Separate** action that launches a separate worker process, keeping AI inference out of FL Studio's audio callback.
+- A Python worker that calls Demucs for four-stem separation and exports 24-bit WAV files.
+- CUDA-first execution with automatic CPU retry if the GPU path fails.
+- A Windows GitHub Actions workflow that builds a VST3 and a one-click Inno Setup installer.
 
-**AI separation is not implemented yet.** The Load Audio control selects a file for display only; Separate and Export currently show status messages. Do not treat this build as a working stem separator.
+**This integration is still under build/test.** Do not treat it as a released product until the latest GitHub Actions run has passed all packaging steps and the resulting installer has been tested in FL Studio.
+
+## AI engine and GTX 1050 Ti profile
+
+The worker defaults to the quantized `mdx_q` four-stem model for lower memory use. The maximum-quality preset uses `htdemucs`. The worker attempts CUDA when available and retries on CPU after a CUDA runtime failure. The worker downloads the selected Demucs model the first time it is used, so first-run internet access is required.
+
+Demucs documents `mdx_q` as a smaller quantized model with a slight quality trade-off, and notes that GPU memory pressure can be reduced by processing shorter segments. The GTX 1050 Ti profile therefore uses segmented inference and CPU fallback.
+
+## Stems produced
+
+The worker writes these files into a folder beside the source track:
+- `Vocals.wav`
+- `Drums.wav`
+- `Bass.wav`
+- `Other.wav`
+
+The VST3's **Open Stem Folder** button opens the output folder after a successful separation.
 
 ## Build
 
-A GitHub Actions workflow in `.github/workflows/windows-build.yml` builds the VST3 on a Windows Server 2022 runner and uploads a ZIP artifact.
+The workflow in `.github/workflows/windows-build.yml` builds on a hosted Windows runner, packages the worker, and compiles an installer.
 
 - Open the repository's **Actions** tab.
-- Select **MIR Stem Splitter Windows Build**.
-- Open a successful run.
-- Download the `MIR-Stem-Splitter-VST3-Windows` artifact.
+- Open the latest successful **MIR Stem Splitter Windows Build** run.
+- Download the `MIR-Stem-Splitter-Setup-Windows-x64` artifact.
 
-## Local build (optional)
+## Licensing note
 
-Requires CMake, a C++17 compiler, and internet access for JUCE FetchContent.
-
-```powershell
-cmake -S . -B build -A x64
-cmake --build build --config Release --parallel
-```
-
-## Planned AI integration
-
-The intended next stage is offline four-stem inference (Vocals, Drums, Bass, Other), WAV export, model/runtime packaging, and low-memory settings for GTX 1050 Ti / 16 GB RAM systems. These capabilities are not part of the current prototype.
-
-## Identity
-
-- Product: MIR Stem Splitter
-- UI direction: dark interface with magenta/orange/purple sunset palette
-- Host target: FL Studio 64-bit
-- Format: VST3
+JUCE is distributed under its open-source/commercial licensing terms. Confirm that the applicable JUCE licence is suitable before commercial distribution of MIR.
