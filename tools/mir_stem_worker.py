@@ -30,6 +30,37 @@ def emit(message: str) -> None:
     print(f"MIR_STATUS: {message}", flush=True)
 
 
+def configure_ffmpeg() -> str:
+    """Expose imageio-ffmpeg's versioned binary as ffmpeg.exe on Windows.
+
+    Demucs locates FFmpeg by executable name. imageio-ffmpeg ships the same
+    executable under a versioned filename, which is not discoverable as
+    'ffmpeg' through PATH. Copy it to a writable temp runtime folder.
+    """
+    import imageio_ffmpeg
+
+    bundled_exe = Path(imageio_ffmpeg.get_ffmpeg_exe())
+    if not bundled_exe.is_file():
+        raise FileNotFoundError(f"Bundled FFmpeg executable not found: {bundled_exe}")
+
+    runtime_dir = Path(tempfile.gettempdir()) / "MIR_StemSplitter_Runtime"
+    runtime_dir.mkdir(parents=True, exist_ok=True)
+    ffmpeg_exe = runtime_dir / "ffmpeg.exe"
+
+    if (
+        not ffmpeg_exe.is_file()
+        or ffmpeg_exe.stat().st_size != bundled_exe.stat().st_size
+        or ffmpeg_exe.stat().st_mtime < bundled_exe.stat().st_mtime
+    ):
+        shutil.copy2(bundled_exe, ffmpeg_exe)
+
+    os.environ["PATH"] = str(runtime_dir) + os.pathsep + os.environ.get("PATH", "")
+    resolved = shutil.which("ffmpeg")
+    if not resolved:
+        raise RuntimeError(f"FFmpeg was copied but is not discoverable on PATH: {ffmpeg_exe}")
+    return resolved
+
+
 def make_demucs_args(input_file: Path, work_dir: Path, device: str, quality: str) -> list[str]:
     if quality == "fast":
         model, segment, shifts, overlap = "mdx_q", "8", "0", "0.10"
@@ -67,8 +98,6 @@ def run_demucs(input_file: Path, work_dir: Path, quality: str) -> tuple[str, str
 
     def invoke_demucs(cli_args: list[str]) -> None:
         # Demucs 4.0.1 exposes its CLI through main() and parses sys.argv.
-        # Supplying argv explicitly to main() is not supported by all releases.
-        import sys
         previous_argv = sys.argv
         try:
             sys.argv = ["demucs", *cli_args]
@@ -107,11 +136,11 @@ def main() -> int:
     if args.self_test:
         import torch
         import demucs.separate
-        import imageio_ffmpeg
+        ffmpeg_path = configure_ffmpeg()
         print("MIR_WORKER_OK", flush=True)
         print("torch=" + torch.__version__, flush=True)
         print("cuda_available=" + str(torch.cuda.is_available()), flush=True)
-        print("ffmpeg=" + imageio_ffmpeg.get_ffmpeg_exe(), flush=True)
+        print("ffmpeg=" + ffmpeg_path, flush=True)
         return 0
 
     if args.input is None or args.output is None:
@@ -127,14 +156,10 @@ def main() -> int:
         return 2
 
     try:
-        # Demucs on Windows uses FFmpeg for formats that torchaudio cannot
-        # decode natively. imageio-ffmpeg supplies a bundled FFmpeg binary.
-        try:
-            import imageio_ffmpeg
-            ffmpeg_dir = str(Path(imageio_ffmpeg.get_ffmpeg_exe()).parent)
-            os.environ["PATH"] = ffmpeg_dir + os.pathsep + os.environ.get("PATH", "")
-        except Exception:
-            pass
+        # Ensure the bundled FFmpeg executable is discoverable before Demucs
+        # attempts to decode the user's audio file.
+        ffmpeg_path = configure_ffmpeg()
+        emit(f"Using bundled FFmpeg: {ffmpeg_path}")
 
         for name in DISPLAY_NAMES.values():
             old_file = output_dir / name
