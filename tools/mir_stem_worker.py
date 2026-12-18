@@ -64,8 +64,20 @@ def run_demucs(input_file: Path, work_dir: Path, quality: str) -> tuple[str, str
     emit(f"Preparing Demucs ({quality}) on {requested_device.upper()}")
 
     args = make_demucs_args(input_file, work_dir, requested_device, quality)
+
+    def invoke_demucs(cli_args: list[str]) -> None:
+        # Demucs 4.0.1 exposes its CLI through main() and parses sys.argv.
+        # Supplying argv explicitly to main() is not supported by all releases.
+        import sys
+        previous_argv = sys.argv
+        try:
+            sys.argv = ["demucs", *cli_args]
+            demucs.separate.main()
+        finally:
+            sys.argv = previous_argv
+
     try:
-        demucs.separate.main(args)
+        invoke_demucs(args)
         return args[args.index("-n") + 1], requested_device
     except RuntimeError as exc:
         # Old GPUs and small VRAM can fail at runtime even when CUDA is visible.
@@ -80,7 +92,7 @@ def run_demucs(input_file: Path, work_dir: Path, quality: str) -> tuple[str, str
         shutil.rmtree(work_dir, ignore_errors=True)
         work_dir.mkdir(parents=True, exist_ok=True)
         cpu_args = make_demucs_args(input_file, work_dir, "cpu", quality)
-        demucs.separate.main(cpu_args)
+        invoke_demucs(cpu_args)
         return cpu_args[cpu_args.index("-n") + 1], "cpu"
 
 
