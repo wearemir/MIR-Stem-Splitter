@@ -3,7 +3,8 @@
 #include "PluginProcessor.h"
 
 class MIRStemSplitterAudioProcessorEditor final : public juce::AudioProcessorEditor,
-                                                   private juce::Timer
+                                                   private juce::Timer,
+                                                   private juce::ChangeListener
 {
 public:
     explicit MIRStemSplitterAudioProcessorEditor (MIRStemSplitterAudioProcessor&);
@@ -20,6 +21,10 @@ private:
     juce::Label inputLabel, statusLabel;
     juce::FileChooser chooser { "Choose audio file", {}, "*.wav;*.aif;*.aiff;*.flac;*.mp3;*.ogg" };
 
+    juce::AudioFormatManager audioFormatManager;
+    juce::AudioThumbnailCache thumbnailCache { 8 };
+    juce::AudioThumbnail audioThumbnail { 512, audioFormatManager, thumbnailCache };
+
     juce::File selectedAudioFile;
     juce::File outputFolder;
     juce::ChildProcess workerProcess;
@@ -29,6 +34,7 @@ private:
     void chooseAudio();
     void startSeparation();
     void timerCallback() override;
+    void changeListenerCallback (juce::ChangeBroadcaster*) override;
     juce::File findWorkerExecutable() const;
     bool allStemsExist() const;
 
