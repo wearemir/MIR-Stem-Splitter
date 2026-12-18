@@ -18,7 +18,7 @@ jobs:
       - name: Install CMake
         uses: lukka/get-cmake@latest
 
-      - name: Configure
+      - name: Configure JUCE project
         shell: pwsh
         run: cmake -S . -B build -A x64
 
@@ -26,12 +26,17 @@ jobs:
         shell: pwsh
         run: cmake --build build --config Release --parallel
 
-      - name: Upload plugin artifacts
+      - name: Package VST3 bundle
+        shell: pwsh
+        run: |
+          $plugin = Get-ChildItem -Path build -Recurse -Directory -Filter "*.vst3" | Select-Object -First 1
+          if (-not $plugin) { throw "VST3 bundle was not produced." }
+          Compress-Archive -Path $plugin.FullName -DestinationPath "MIR-Stem-Splitter-VST3-Windows.zip" -Force
+
+      - name: Upload plugin artifact
         uses: actions/upload-artifact@v4
         with:
-          name: MIR-Stem-Splitter-Windows
-          path: |
-            build/**/*.vst3/**
-            build/**/*.zip
-          if-no-files-found: warn
+          name: MIR-Stem-Splitter-VST3-Windows
+          path: MIR-Stem-Splitter-VST3-Windows.zip
+          if-no-files-found: error
           retention-days: 14
