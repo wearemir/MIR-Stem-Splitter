@@ -86,10 +86,24 @@ def run_demucs(input_file: Path, work_dir: Path, quality: str) -> tuple[str, str
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="MIR offline four-stem separator")
-    parser.add_argument("--input", required=True, type=Path)
-    parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--input", type=Path)
+    parser.add_argument("--output", type=Path)
     parser.add_argument("--quality", choices=("fast", "balanced", "maximum"), default="balanced")
+    parser.add_argument("--self-test", action="store_true")
     args = parser.parse_args()
+
+    if args.self_test:
+        import torch
+        import demucs.separate
+        import imageio_ffmpeg
+        print("MIR_WORKER_OK", flush=True)
+        print("torch=" + torch.__version__, flush=True)
+        print("cuda_available=" + str(torch.cuda.is_available()), flush=True)
+        print("ffmpeg=" + imageio_ffmpeg.get_ffmpeg_exe(), flush=True)
+        return 0
+
+    if args.input is None or args.output is None:
+        parser.error("--input and --output are required unless --self-test is used")
 
     input_file = args.input.expanduser().resolve()
     output_dir = args.output.expanduser().resolve()
