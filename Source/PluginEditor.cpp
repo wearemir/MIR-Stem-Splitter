@@ -35,7 +35,7 @@ namespace
     }
     struct EditorLayout
     {
-        juce::Rectangle<int> header, fileBar, controlsPanel;
+        juce::Rectangle<int> header, fileBar, sourceWaveform, controlsPanel;
         juce::Rectangle<int> loadButton, inputLabel, qualityBox;
         juce::Rectangle<int> separateButton, exportButton, statusLabel;
         std::array<juce::Rectangle<int>, 4> stemRows;
@@ -50,7 +50,7 @@ namespace
 
         const int headerHeight = juce::jlimit (96, 148, juce::roundToInt (height * 0.20f));
         const int controlsHeight = juce::jlimit (108, 136, juce::roundToInt (height * 0.23f));
-        const int panelY = juce::jmax (headerHeight + 190, height - controlsHeight - 12);
+        const int panelY = juce::jmax (headerHeight + 210, height - controlsHeight - 12);
 
         layout.header = { 0, 0, width, headerHeight };
         layout.fileBar = { margin, headerHeight + 10, width - 2 * margin, 36 };
@@ -66,10 +66,14 @@ namespace
         layout.inputLabel = { labelX, layout.fileBar.getY(),
                               juce::jmax (40, qualityX - labelX - 12), 36 };
 
-        const int stemTop = layout.fileBar.getBottom() + 18;
-        const int stemBottom = layout.controlsPanel.getY() - 12;
-        const int stemGap = juce::jlimit (3, 6, juce::roundToInt (height * 0.009f));
-        const int rowHeight = juce::jmax (24, (stemBottom - stemTop - 3 * stemGap) / 4);
+        const int waveformY = layout.fileBar.getBottom() + 10;
+        const int waveformHeight = juce::jlimit (42, 68, juce::roundToInt (height * 0.10f));
+        layout.sourceWaveform = { margin + 2, waveformY, width - 2 * margin - 4, waveformHeight };
+
+        const int stemTop = layout.sourceWaveform.getBottom() + 9;
+        const int stemBottom = layout.controlsPanel.getY() - 10;
+        const int stemGap = juce::jlimit (3, 5, juce::roundToInt (height * 0.008f));
+        const int rowHeight = juce::jmax (18, (stemBottom - stemTop - 3 * stemGap) / 4);
         for (int i = 0; i < 4; ++i)
             layout.stemRows[(size_t) i] = { margin + 2, stemTop + i * (rowHeight + stemGap),
                                             width - 2 * margin - 4, rowHeight };
@@ -92,7 +96,10 @@ MIRStemSplitterAudioProcessorEditor::MIRStemSplitterAudioProcessorEditor
     (MIRStemSplitterAudioProcessor& p)
     : AudioProcessorEditor (&p), audioProcessor (p)
 {
-    setSize (1040, 680);
+    setSize (1040, 720);
+
+    audioFormatManager.registerBasicFormats();
+    audioThumbnail.addChangeListener (this);
 
     const auto logoSvg = juce::String::fromUTF8 (BinaryData::mir_logo_svg, BinaryData::mir_logo_svgSize);
     if (auto xml = juce::XmlDocument::parse (logoSvg))
@@ -202,6 +209,8 @@ void MIRStemSplitterAudioProcessorEditor::chooseAudio()
             if (file.existsAsFile())
             {
                 selectedAudioFile = file;
+                audioThumbnail.setSource (new juce::FileInputSource (file));
+                repaint();
                 inputLabel.setText (file.getFileName(), juce::dontSendNotification);
                 outputFolder = file.getParentDirectory().getChildFile (
                     file.getFileNameWithoutExtension() + "_MIR_Stems");
@@ -306,6 +315,14 @@ void MIRStemSplitterAudioProcessorEditor::timerCallback()
     }
 }
 
+
+void MIRStemSplitterAudioProcessorEditor::changeListenerCallback (juce::ChangeBroadcaster*)
+{
+    // AudioThumbnail loads and analyses the file in the background.
+    // Its listener notifies the editor when more waveform data is ready.
+    repaint();
+}
+
 void MIRStemSplitterAudioProcessorEditor::paint (juce::Graphics& g)
 {
     g.fillAll (bg);
@@ -328,6 +345,31 @@ void MIRStemSplitterAudioProcessorEditor::paint (juce::Graphics& g)
     g.setFont (juce::Font (11.5f, juce::Font::bold));
     g.drawText ("MIR  /  STEM SPLITTER", 22, 8, 230, 18, juce::Justification::left);
     g.drawText ("VST3  /  FOUR STEMS", getWidth() - 252, 8, 230, 18, juce::Justification::right);
+
+    // Imported source-track waveform sits directly below the file controls.
+    g.setColour (panel);
+    g.fillRoundedRectangle (layout.sourceWaveform.toFloat(), 5.0f);
+    g.setColour (border);
+    g.drawRoundedRectangle (layout.sourceWaveform.toFloat(), 5.0f, 1.0f);
+    auto sourceArea = layout.sourceWaveform.reduced (12, 7);
+    auto sourceLabel = sourceArea.removeFromLeft (82);
+    g.setColour (white);
+    g.setFont (juce::Font (11.0f, juce::Font::bold));
+    g.drawText ("SOURCE", sourceLabel, juce::Justification::centredLeft);
+
+    if (audioThumbnail.getNumChannels() > 0 && audioThumbnail.getTotalLength() > 0.0)
+    {
+        g.setColour (juce::Colour (0xffeeeeee));
+        audioThumbnail.drawChannels (g, sourceArea, 0.0,
+                                     audioThumbnail.getTotalLength(), 0.9f);
+    }
+    else
+    {
+        g.setColour (muted);
+        g.setFont (juce::Font (11.0f));
+        g.drawText ("IMPORT A TRACK TO DISPLAY ITS WAVEFORM",
+                    sourceArea, juce::Justification::centredLeft);
+    }
 
     g.setColour (border);
     g.drawRoundedRectangle (layout.controlsPanel.toFloat(), 8.0f, 1.1f);
