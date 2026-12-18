@@ -24,6 +24,7 @@ private:
     juce::File outputFolder;
     juce::ChildProcess workerProcess;
     juce::String workerOutput;
+    std::unique_ptr<juce::Drawable> logoDrawable;
 
     void chooseAudio();
     void startSeparation();
