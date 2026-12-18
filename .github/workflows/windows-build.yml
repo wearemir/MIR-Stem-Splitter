@@ -35,12 +35,12 @@ jobs:
 
       - name: Install Demucs and packaging tools
         shell: pwsh
-        run: python -m pip install numpy==1.26.4 demucs==4.0.1 diffq pyinstaller==6.11.1
+        run: python -m pip install numpy==1.26.4 demucs==4.0.1 diffq soundfile==0.12.1 pyinstaller==6.11.1
 
       - name: Package the MIR AI worker and add FFmpeg tools
         shell: pwsh
         run: |
-          pyinstaller --noconfirm --clean --onedir --console --name MIRStemWorker --collect-all torch --collect-all torchaudio --collect-all numpy --collect-all demucs --collect-all diffq --collect-all dora --collect-all julius --collect-all openunmix --collect-all lameenc --hidden-import=numpy.core.multiarray tools/mir_stem_worker.py
+          pyinstaller --noconfirm --clean --onedir --console --name MIRStemWorker --collect-all torch --collect-all torchaudio --collect-all numpy --collect-all soundfile --collect-all demucs --collect-all diffq --collect-all dora --collect-all julius --collect-all openunmix --collect-all lameenc --hidden-import=numpy.core.multiarray tools/mir_stem_worker.py
           if ($LASTEXITCODE -ne 0) { throw "PyInstaller failed." }
 
           # Demucs requires BOTH ffmpeg.exe (decode) and ffprobe.exe (metadata).
