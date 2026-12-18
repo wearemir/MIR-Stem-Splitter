@@ -1,4 +1,5 @@
 #include "PluginEditor.h"
+#include "BinaryData.h"
 #include <array>
 
 namespace
@@ -32,6 +33,9 @@ MIRStemSplitterAudioProcessorEditor::MIRStemSplitterAudioProcessorEditor
     : AudioProcessorEditor (&p), audioProcessor (p)
 {
     setSize (1040, 650);
+    const auto logoSvg = juce::String::fromUTF8 (BinaryData::mir_logo_svg, BinaryData::mir_logo_svgSize);
+    if (auto xml = juce::XmlDocument::parse (logoSvg))
+        logoDrawable = juce::Drawable::createFromSVG (*xml);
     auto styleButton = [] (juce::TextButton& b, juce::Colour colour)
     {
         b.setColour (juce::TextButton::buttonColourId, panel);
@@ -244,9 +248,11 @@ void MIRStemSplitterAudioProcessorEditor::paint (juce::Graphics& g)
         x += w + 3.0f;
     }
 
+    if (logoDrawable != nullptr)
+        logoDrawable->drawWithin (g,
+            juce::Rectangle<float> (header.getCentreX() - 70.0f, header.getY() + 4.0f, 140.0f, 150.0f),
+            juce::RectanglePlacement::centred | juce::RectanglePlacement::onlyReduceInSize, 1.0f);
     g.setColour (white);
-    g.setFont (juce::Font (62.0f, juce::Font::bold | juce::Font::italic));
-    g.drawFittedText ("MIR", header.toNearestInt(), juce::Justification::centred, 1);
     g.setFont (juce::Font (13.0f, juce::Font::bold));
     g.drawText ("STEM SPLITTER  /  VST3", 25, 12, 270, 24, juce::Justification::left);
 
