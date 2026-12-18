@@ -25,22 +25,15 @@ def emit(message: str) -> None:
 
 
 def configure_ffmpeg() -> tuple[str, str]:
-    """Locate the paired FFmpeg and FFprobe tools required by Demucs.
-
-    Demucs calls ffprobe to inspect the input and ffmpeg to decode it.
-    imageio-ffmpeg only ships the ffmpeg executable, so the installer now
-    bundles the complete LGPL shared build beside MIRStemWorker.exe.
-    """
+    """Locate the paired FFmpeg and FFprobe tools required by Demucs."""
     if getattr(sys, "frozen", False):
         app_dir = Path(sys.executable).resolve().parent
     else:
         app_dir = Path(__file__).resolve().parent
 
-    # Prefer the self-contained tools shipped beside the worker.
     os.environ["PATH"] = str(app_dir) + os.pathsep + os.environ.get("PATH", "")
     ffmpeg = shutil.which("ffmpeg")
     ffprobe = shutil.which("ffprobe")
-
     if not ffmpeg or not ffprobe:
         raise FileNotFoundError(
             "MIR requires both ffmpeg.exe and ffprobe.exe. "
@@ -48,13 +41,37 @@ def configure_ffmpeg() -> tuple[str, str]:
             f"Found ffmpeg={ffmpeg!r}, ffprobe={ffprobe!r}."
         )
 
-    # Verify both executables can actually start before launching Demucs.
     import subprocess
     subprocess.run([ffmpeg, "-version"], check=True, stdout=subprocess.DEVNULL,
                    stderr=subprocess.DEVNULL)
     subprocess.run([ffprobe, "-version"], check=True, stdout=subprocess.DEVNULL,
                    stderr=subprocess.DEVNULL)
     return ffmpeg, ffprobe
+
+
+def test_wav_backend() -> str:
+    """Exercise torchaudio WAV save/load before Demucs runs."""
+    import torch
+    import torchaudio
+    import soundfile  # noqa: F401 - registers/provides the Windows audio backend
+
+    with tempfile.TemporaryDirectory(prefix="MIR_AudioBackend_") as temp:
+        test_path = Path(temp) / "backend-test.wav"
+        sample = torch.zeros((2, 4410), dtype=torch.float32)
+        torchaudio.save(str(test_path), sample, 44100)
+        if not test_path.is_file() or test_path.stat().st_size <= 44:
+            raise RuntimeError("Torchaudio WAV backend did not create a valid test file.")
+        decoded, sample_rate = torchaudio.load(str(test_path))
+        if sample_rate != 44100 or tuple(decoded.shape) != (2, 4410):
+            raise RuntimeError(
+                f"Torchaudio WAV backend round-trip failed: rate={sample_rate}, "
+                f"shape={tuple(decoded.shape)}"
+            )
+    try:
+        backends = ",".join(torchaudio.list_audio_backends())
+    except Exception:
+        backends = "not-reported"
+    return backends
 
 
 def make_demucs_args(input_file: Path, work_dir: Path, device: str, quality: str) -> list[str]:
@@ -119,11 +136,14 @@ def main() -> int:
         ffmpeg_path, ffprobe_path = configure_ffmpeg()
         import torch
         import demucs.separate
+        audio_backends = test_wav_backend()
         print("MIR_WORKER_OK", flush=True)
         print("torch=" + torch.__version__, flush=True)
         print("cuda_available=" + str(torch.cuda.is_available()), flush=True)
         print("ffmpeg=" + ffmpeg_path, flush=True)
         print("ffprobe=" + ffprobe_path, flush=True)
+        print("torchaudio_backends=" + audio_backends, flush=True)
+        print("wav_backend_roundtrip=OK", flush=True)
         return 0
 
     if args.input is None or args.output is None:
@@ -142,6 +162,8 @@ def main() -> int:
         ffmpeg_path, ffprobe_path = configure_ffmpeg()
         emit(f"Using FFmpeg: {ffmpeg_path}")
         emit(f"Using FFprobe: {ffprobe_path}")
+        audio_backends = test_wav_backend()
+        emit(f"Torchaudio WAV backend verified ({audio_backends})")
 
         for name in DISPLAY_NAMES.values():
             old_file = output_dir / name
@@ -187,6 +209,7 @@ def main() -> int:
         details = traceback.format_exc()
         error_log.write_text(details, encoding="utf-8", errors="replace")
         emit(f"ERROR: {exc}")
+        emit(details)
         return 1
 
 
