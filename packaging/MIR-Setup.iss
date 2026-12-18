@@ -15,7 +15,6 @@ ArchitecturesInstallIn64BitMode=x64
 PrivilegesRequired=admin
 OutputDir=output
 OutputBaseFilename=MIR-Stem-Splitter-Setup
-SetupIconFile=
 Compression=lzma2/ultra64
 SolidCompression=yes
 WizardStyle=modern
@@ -23,8 +22,6 @@ CloseApplications=yes
 RestartApplications=no
 UninstallDisplayName={#AppName}
 
-[Dirs]
-Name: "{commoncf}\VST3"; Permissions: users-modify
 
 [Files]
 Source: "app\MIR Stem Splitter.vst3\*"; DestDir: "{commoncf}\VST3\MIR Stem Splitter.vst3"; Flags: ignoreversion recursesubdirs createallsubdirs
