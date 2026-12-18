@@ -125,12 +125,13 @@ void MIRStemSplitterAudioProcessorEditor::paint (juce::Graphics& g)
     g.setColour (pink.withAlpha (0.85f));
     g.drawRoundedRectangle (content.toFloat(), 9.0f, 1.4f);
 
-    auto lanes = content.removeFromTop (310);
+    content.removeFromTop (205);
+    auto lanes = content.removeFromTop (272);
     const juce::String names[] { "VOCALS", "DRUMS", "BASS", "OTHER" };
     const juce::Colour colours[] { pink, orange, cyan, purple };
     for (int i = 0; i < 4; ++i)
     {
-        auto row = lanes.removeFromTop (72).reduced (5, 4);
+        auto row = lanes.removeFromTop (68).reduced (5, 3);
         g.setColour (panel);
         g.fillRoundedRectangle (row.toFloat(), 6.0f);
         g.setColour (colours[i]);
