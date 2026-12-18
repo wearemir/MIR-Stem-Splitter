@@ -103,13 +103,31 @@ MIRStemSplitterAudioProcessorEditor::~MIRStemSplitterAudioProcessorEditor()
 
 juce::File MIRStemSplitterAudioProcessorEditor::findWorkerExecutable() const
 {
+    // First check the standard MIR installation location.
     const auto programFiles = juce::SystemStats::getEnvironmentVariable (
         "ProgramW6432", "C:\\Program Files");
-    return juce::File (programFiles)
+    const auto standardWorker = juce::File (programFiles)
         .getChildFile ("MIR")
         .getChildFile ("Stem Splitter")
         .getChildFile ("Worker")
         .getChildFile ("MIRStemWorker.exe");
+
+    if (standardWorker.existsAsFile())
+        return standardWorker;
+
+    // Also support the FL Studio portable/custom installation layout:
+    // <FL Studio folder>\\Plugins\\Fruity\\Generators\\Stem Splitter\\Worker
+    const auto hostApplication = juce::File::getSpecialLocation (
+        juce::File::currentApplicationFile);
+    const auto flStudioWorker = hostApplication.getParentDirectory()
+        .getChildFile ("Plugins")
+        .getChildFile ("Fruity")
+        .getChildFile ("Generators")
+        .getChildFile ("Stem Splitter")
+        .getChildFile ("Worker")
+        .getChildFile ("MIRStemWorker.exe");
+
+    return flStudioWorker;
 }
 
 bool MIRStemSplitterAudioProcessorEditor::allStemsExist() const
