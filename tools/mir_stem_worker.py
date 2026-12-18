@@ -1,0 +1,162 @@
+#!/usr/bin/env python3
+"""MIR Stem Worker: offline four-stem separation using Demucs.
+
+This process is launched by the MIR VST3. It keeps heavy ML dependencies out
+of the DAW's audio process and writes four 24-bit WAV files to the chosen
+output directory.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shutil
+import sys
+import tempfile
+import traceback
+from pathlib import Path
+
+
+STEMS = ("vocals", "drums", "bass", "other")
+DISPLAY_NAMES = {
+    "vocals": "Vocals.wav",
+    "drums": "Drums.wav",
+    "bass": "Bass.wav",
+    "other": "Other.wav",
+}
+
+
+def emit(message: str) -> None:
+    print(f"MIR_STATUS: {message}", flush=True)
+
+
+def make_demucs_args(input_file: Path, work_dir: Path, device: str, quality: str) -> list[str]:
+    if quality == "fast":
+        model, segment, shifts, overlap = "mdx_q", "8", "0", "0.10"
+    elif quality == "maximum":
+        model, segment, shifts, overlap = "htdemucs", "6", "1", "0.25"
+    else:
+        # Quantized MDX is the lower-memory four-stem model recommended for
+        # smaller systems. A segmented run reduces the GTX 1050 Ti VRAM load.
+        model, segment, shifts, overlap = "mdx_q", "8", "1", "0.20"
+
+    return [
+        "-n", model,
+        "-d", device,
+        "--segment", segment,
+        "--shifts", shifts,
+        "--overlap", overlap,
+        "--int24",
+        "--clip-mode", "clamp",
+        "--out", str(work_dir),
+        str(input_file),
+    ]
+
+
+def run_demucs(input_file: Path, work_dir: Path, quality: str) -> tuple[str, str]:
+    import torch
+    import demucs.separate
+
+    # Keep CPU use reasonable on 16 GB consumer systems.
+    torch.set_num_threads(max(1, min(4, (os.cpu_count() or 2) - 1)))
+
+    requested_device = "cuda" if torch.cuda.is_available() else "cpu"
+    emit(f"Preparing Demucs ({quality}) on {requested_device.upper()}")
+
+    args = make_demucs_args(input_file, work_dir, requested_device, quality)
+    try:
+        demucs.separate.main(args)
+        return args[args.index("-n") + 1], requested_device
+    except RuntimeError as exc:
+        # Old GPUs and small VRAM can fail at runtime even when CUDA is visible.
+        # Retry on CPU rather than failing the entire separation.
+        if requested_device != "cuda":
+            raise
+        emit(f"GPU memory/compatibility issue; retrying on CPU ({exc})")
+        try:
+            torch.cuda.empty_cache()
+        except Exception:
+            pass
+        shutil.rmtree(work_dir, ignore_errors=True)
+        work_dir.mkdir(parents=True, exist_ok=True)
+        cpu_args = make_demucs_args(input_file, work_dir, "cpu", quality)
+        demucs.separate.main(cpu_args)
+        return cpu_args[cpu_args.index("-n") + 1], "cpu"
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="MIR offline four-stem separator")
+    parser.add_argument("--input", required=True, type=Path)
+    parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--quality", choices=("fast", "balanced", "maximum"), default="balanced")
+    args = parser.parse_args()
+
+    input_file = args.input.expanduser().resolve()
+    output_dir = args.output.expanduser().resolve()
+    output_dir.mkdir(parents=True, exist_ok=True)
+    error_log = output_dir / "MIR-separation-error.txt"
+
+    if not input_file.is_file():
+        emit(f"Input file not found: {input_file}")
+        return 2
+
+    try:
+        # Demucs on Windows uses FFmpeg for formats that torchaudio cannot
+        # decode natively. imageio-ffmpeg supplies a bundled FFmpeg binary.
+        try:
+            import imageio_ffmpeg
+            ffmpeg_dir = str(Path(imageio_ffmpeg.get_ffmpeg_exe()).parent)
+            os.environ["PATH"] = ffmpeg_dir + os.pathsep + os.environ.get("PATH", "")
+        except Exception:
+            pass
+
+        for name in DISPLAY_NAMES.values():
+            old_file = output_dir / name
+            if old_file.exists():
+                old_file.unlink()
+        if error_log.exists():
+            error_log.unlink()
+
+        with tempfile.TemporaryDirectory(prefix="MIR_Demucs_") as temp:
+            work_dir = Path(temp) / "separated"
+            work_dir.mkdir(parents=True, exist_ok=True)
+            model, device = run_demucs(input_file, work_dir, args.quality)
+
+            track_folder = work_dir / model / input_file.stem
+            # Demucs writes <output>/<model>/<track>/<stem>.wav by default.
+            found = {}
+            for wav in track_folder.glob("*.wav"):
+                if wav.stem.lower() in STEMS:
+                    found[wav.stem.lower()] = wav
+
+            missing = [stem for stem in STEMS if stem not in found]
+            if missing:
+                raise RuntimeError(
+                    "Demucs completed but did not create all four stems: " + ", ".join(missing)
+                )
+
+            for stem in STEMS:
+                shutil.copy2(found[stem], output_dir / DISPLAY_NAMES[stem])
+
+        metadata = {
+            "input": str(input_file),
+            "model": model,
+            "device": device,
+            "quality": args.quality,
+            "stems": [str(output_dir / DISPLAY_NAMES[s]) for s in STEMS],
+        }
+        (output_dir / "MIR-separation.json").write_text(
+            json.dumps(metadata, indent=2), encoding="utf-8"
+        )
+        emit("COMPLETE: Vocals, Drums, Bass and Other WAV files saved")
+        return 0
+
+    except Exception as exc:
+        details = traceback.format_exc()
+        error_log.write_text(details, encoding="utf-8", errors="replace")
+        emit(f"ERROR: {exc}")
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
