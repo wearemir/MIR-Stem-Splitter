@@ -4,13 +4,20 @@
 
 namespace
 {
-    const juce::Colour bg      { 0xff090711 };
-    const juce::Colour panel   { 0xff171322 };
-    const juce::Colour pink    { 0xffff168b };
-    const juce::Colour orange  { 0xffff8b36 };
-    const juce::Colour cyan    { 0xff28d8ed };
-    const juce::Colour purple  { 0xffb044ff };
-    const juce::Colour white   { 0xfffff3f5 };
+    const juce::Colour bg       { 0xff070707 };
+    const juce::Colour panel    { 0xff121212 };
+    const juce::Colour surface  { 0xff1b1b1b };
+    const juce::Colour border   { 0xff4a4a4a };
+    const juce::Colour white    { 0xfff4f4f4 };
+    const juce::Colour muted    { 0xffa5a5a5 };
+
+    const juce::Colour trackColours[]
+    {
+        juce::Colour (0xfff4f4f4),
+        juce::Colour (0xffc9c9c9),
+        juce::Colour (0xff999999),
+        juce::Colour (0xff6c6c6c)
+    };
 
     void drawWave (juce::Graphics& g, juce::Rectangle<float> r, juce::Colour c, int seed)
     {
@@ -23,8 +30,8 @@ namespace
             p.lineTo (r.getX() + (float) x, mid - a);
             p.lineTo (r.getX() + (float) x + 1.0f, mid + a);
         }
-        g.setColour (c.withAlpha (0.9f));
-        g.strokePath (p, juce::PathStrokeType (1.4f));
+        g.setColour (c.withAlpha (0.88f));
+        g.strokePath (p, juce::PathStrokeType (1.35f));
     }
 }
 
@@ -32,20 +39,23 @@ MIRStemSplitterAudioProcessorEditor::MIRStemSplitterAudioProcessorEditor
     (MIRStemSplitterAudioProcessor& p)
     : AudioProcessorEditor (&p), audioProcessor (p)
 {
-    setSize (1040, 650);
+    setSize (1040, 680);
+
     const auto logoSvg = juce::String::fromUTF8 (BinaryData::mir_logo_svg, BinaryData::mir_logo_svgSize);
     if (auto xml = juce::XmlDocument::parse (logoSvg))
         logoDrawable = juce::Drawable::createFromSVG (*xml);
-    auto styleButton = [] (juce::TextButton& b, juce::Colour colour)
+
+    auto styleButton = [] (juce::TextButton& b)
     {
-        b.setColour (juce::TextButton::buttonColourId, panel);
-        b.setColour (juce::TextButton::buttonOnColourId, colour);
+        b.setColour (juce::TextButton::buttonColourId, surface);
+        b.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xff393939));
         b.setColour (juce::TextButton::textColourOffId, white);
         b.setColour (juce::TextButton::textColourOnId, white);
     };
-    styleButton (loadButton, pink);
-    styleButton (separateButton, orange);
-    styleButton (exportButton, pink);
+
+    styleButton (loadButton);
+    styleButton (separateButton);
+    styleButton (exportButton);
 
     addAndMakeVisible (loadButton);
     addAndMakeVisible (separateButton);
@@ -58,13 +68,18 @@ MIRStemSplitterAudioProcessorEditor::MIRStemSplitterAudioProcessorEditor
     qualityBox.addItem ("BALANCED", 2);
     qualityBox.addItem ("MAXIMUM QUALITY", 3);
     qualityBox.setSelectedId (2);
+    qualityBox.setColour (juce::ComboBox::backgroundColourId, surface);
+    qualityBox.setColour (juce::ComboBox::textColourId, white);
+    qualityBox.setColour (juce::ComboBox::outlineColourId, border);
+    qualityBox.setColour (juce::ComboBox::arrowColourId, white);
 
     inputLabel.setText ("No audio selected", juce::dontSendNotification);
     inputLabel.setColour (juce::Label::textColourId, white);
-    inputLabel.setFont (juce::Font (15.0f));
+    inputLabel.setFont (juce::Font (14.0f));
+
     statusLabel.setText ("READY  |  OFFLINE AI STEM SEPARATION", juce::dontSendNotification);
-    statusLabel.setColour (juce::Label::textColourId, juce::Colour (0xffffb2d6));
-    statusLabel.setFont (juce::Font (12.0f));
+    statusLabel.setColour (juce::Label::textColourId, muted);
+    statusLabel.setFont (juce::Font (11.5f));
 
     loadButton.onClick = [this] { chooseAudio(); };
     separateButton.onClick = [this] { startSeparation(); };
@@ -215,7 +230,7 @@ void MIRStemSplitterAudioProcessorEditor::timerCallback()
         auto message = error.existsAsFile()
             ? error.loadFileAsString().substring (0, 180)
             : "Exit code " + juce::String ((int) workerProcess.getExitCode());
-        statusLabel.setText ("SEPARATION FAILED  |  " + message.replaceCharacters ("\r\n", "  "),
+        statusLabel.setText ("SEPARATION FAILED  |  " + message.replaceCharacters ("\\r\\n", "  "),
                              juce::dontSendNotification);
     }
 }
@@ -225,74 +240,62 @@ void MIRStemSplitterAudioProcessorEditor::paint (juce::Graphics& g)
     g.fillAll (bg);
     auto area = getLocalBounds().toFloat();
 
-    // Sunset header
-    auto header = area.removeFromTop (166.0f);
-    juce::ColourGradient sky (juce::Colour (0xff4b145e), 0, header.getY(),
-                              juce::Colour (0xffff4d55), 0, header.getBottom(), false);
-    sky.addColour (0.53, juce::Colour (0xffdf167c));
-    g.setGradientFill (sky);
+    // Minimal monochrome header with the MIR mark as the centrepiece.
+    auto header = area.removeFromTop (148.0f);
+    g.setColour (juce::Colour (0xff090909));
     g.fillRect (header);
-
-    g.setColour (juce::Colour (0xffffbd55));
-    g.fillEllipse (header.getRight() - 270.0f, header.getY() + 23.0f, 170.0f, 125.0f);
-
-    // Skyline silhouette
-    g.setColour (juce::Colour (0xff25102f));
-    juce::Random random (17);
-    float x = 0.0f;
-    while (x < header.getWidth())
-    {
-        const float w = 15.0f + random.nextFloat() * 27.0f;
-        const float h = 18.0f + random.nextFloat() * 54.0f;
-        g.fillRect (x, header.getBottom() - h, w, h);
-        x += w + 3.0f;
-    }
+    g.setColour (border);
+    g.drawHorizontalLine ((int) header.getBottom() - 1, 20.0f, getWidth() - 20.0f);
 
     if (logoDrawable != nullptr)
         logoDrawable->drawWithin (g,
-            juce::Rectangle<float> (header.getCentreX() - 70.0f, header.getY() + 4.0f, 140.0f, 150.0f),
+            juce::Rectangle<float> (header.getCentreX() - 78.0f, header.getY() + 4.0f, 156.0f, 136.0f),
             juce::RectanglePlacement::centred | juce::RectanglePlacement::onlyReduceInSize, 1.0f);
-    g.setColour (white);
-    g.setFont (juce::Font (13.0f, juce::Font::bold));
-    g.drawText ("STEM SPLITTER  /  VST3", 25, 12, 270, 24, juce::Justification::left);
 
-    auto content = getLocalBounds().reduced (24);
-    content.removeFromTop (166);
-    g.setColour (pink.withAlpha (0.85f));
-    g.drawRoundedRectangle (content.toFloat(), 9.0f, 1.4f);
+    g.setColour (muted);
+    g.setFont (juce::Font (11.5f, juce::Font::bold));
+    g.drawText ("MIR  /  STEM SPLITTER", 26, 18, 230, 20, juce::Justification::left);
+    g.drawText ("VST3  /  FOUR STEMS", getWidth() - 256, 18, 230, 20, juce::Justification::right);
 
-    content.removeFromTop (205);
-    auto lanes = content.removeFromTop (272);
+    auto frame = getLocalBounds().reduced (20);
+    frame.removeFromTop (148);
+    g.setColour (border);
+    g.drawRoundedRectangle (frame.toFloat(), 9.0f, 1.2f);
+
+    // Four restrained grey waveforms on individual dark lanes.
     const juce::String names[] { "VOCALS", "DRUMS", "BASS", "OTHER" };
-    const juce::Colour colours[] { pink, orange, cyan, purple };
     for (int i = 0; i < 4; ++i)
     {
-        auto row = lanes.removeFromTop (68).reduced (5, 3);
+        auto row = juce::Rectangle<int> (26, 242 + i * 66, getWidth() - 52, 61).reduced (2, 2);
         g.setColour (panel);
-        g.fillRoundedRectangle (row.toFloat(), 6.0f);
-        g.setColour (colours[i]);
-        g.fillRoundedRectangle (row.removeFromLeft (5).toFloat(), 2.0f);
-        g.setFont (juce::Font (19.0f, juce::Font::bold));
-        g.drawText (names[i], (int) row.getX() + 22, (int) row.getY(), 110, (int) row.getHeight(),
+        g.fillRoundedRectangle (row.toFloat(), 5.0f);
+        g.setColour (trackColours[i]);
+        g.fillRoundedRectangle (juce::Rectangle<float> ((float) row.getX(), (float) row.getY(), 4.0f,
+                                                        (float) row.getHeight()), 2.0f);
+        g.setFont (juce::Font (16.0f, juce::Font::bold));
+        g.setColour (trackColours[i]);
+        g.drawText (names[i], row.getX() + 22, row.getY(), 112, row.getHeight(),
                     juce::Justification::centredLeft);
-        drawWave (g, row.withTrimmedLeft (150).toFloat().reduced (2.0f, 12.0f), colours[i], i + 1);
+        drawWave (g, row.toFloat().withTrimmedLeft (148).reduced (2.0f, 10.0f),
+                  trackColours[i], i + 1);
     }
 
+    // Dedicated controls panel.
     g.setColour (panel);
-    g.fillRoundedRectangle (24.0f, 505.0f, 992.0f, 105.0f, 8.0f);
-    g.setColour (pink);
-    g.drawRoundedRectangle (24.0f, 505.0f, 992.0f, 105.0f, 8.0f, 1.2f);
+    g.fillRoundedRectangle (24.0f, 520.0f, (float) getWidth() - 48.0f, 136.0f, 8.0f);
+    g.setColour (border);
+    g.drawRoundedRectangle (24.0f, 520.0f, (float) getWidth() - 48.0f, 136.0f, 8.0f, 1.1f);
     g.setColour (white);
-    g.setFont (juce::Font (13.0f, juce::Font::bold));
-    g.drawText ("AI STEM SEPARATION", 42, 516, 220, 24, juce::Justification::left);
+    g.setFont (juce::Font (12.0f, juce::Font::bold));
+    g.drawText ("AI STEM SEPARATION", 42, 529, 260, 22, juce::Justification::left);
 }
 
 void MIRStemSplitterAudioProcessorEditor::resized()
 {
-    loadButton.setBounds (38, 188, 145, 38);
-    inputLabel.setBounds (196, 188, 490, 38);
-    qualityBox.setBounds (760, 188, 240, 38);
-    separateButton.setBounds (360, 540, 220, 48);
-    exportButton.setBounds (780, 540, 205, 48);
-    statusLabel.setBounds (42, 580, 700, 22);
+    loadButton.setBounds (36, 178, 145, 38);
+    inputLabel.setBounds (194, 178, 510, 38);
+    qualityBox.setBounds (760, 178, 240, 38);
+    separateButton.setBounds (350, 562, 220, 46);
+    exportButton.setBounds (778, 562, 205, 46);
+    statusLabel.setBounds (42, 619, 700, 22);
 }
