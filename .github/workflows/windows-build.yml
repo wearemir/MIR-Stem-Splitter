@@ -45,6 +45,25 @@ jobs:
           & "dist/MIRStemWorker/MIRStemWorker.exe" --self-test
           if ($LASTEXITCODE -ne 0) { throw "MIR AI worker self-test failed." }
 
+      - name: Run four-stem separation smoke test
+        shell: pwsh
+        run: |
+          $testInput = Join-Path $env:RUNNER_TEMP "mir-smoke.wav"
+          $testOutput = Join-Path $env:RUNNER_TEMP "mir-smoke-stems"
+          python tools/create_smoke_test_wav.py $testInput --seconds 10
+          if ($LASTEXITCODE -ne 0) { throw "Could not generate the test audio." }
+
+          & "dist/MIRStemWorker/MIRStemWorker.exe" --input $testInput --output $testOutput --quality fast
+          if ($LASTEXITCODE -ne 0) { throw "Demucs could not separate the smoke-test audio." }
+
+          $expected = @("Vocals.wav", "Drums.wav", "Bass.wav", "Other.wav")
+          foreach ($name in $expected) {
+            $stem = Join-Path $testOutput $name
+            if (-not (Test-Path $stem)) { throw "Missing stem: $name" }
+            if ((Get-Item $stem).Length -lt 4096) { throw "Stem is unexpectedly small: $name" }
+          }
+          Write-Host "MIR_SMOKE_TEST_OK: all four stems created."
+
       - name: Configure JUCE project
         shell: pwsh
         run: cmake -S . -B build -A x64
