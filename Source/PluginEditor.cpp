@@ -1,14 +1,15 @@
 #include "PluginEditor.h"
+#include <array>
 
 namespace
 {
-    const juce::Colour bg   { 0xff090711 };
-    const juce::Colour panel{ 0xff171322 };
-    const juce::Colour pink { 0xffff168b };
-    const juce::Colour orange{ 0xffff8b36 };
-    const juce::Colour cyan { 0xff28d8ed };
-    const juce::Colour purple{ 0xffb044ff };
-    const juce::Colour white{ 0xfffff3f5 };
+    const juce::Colour bg      { 0xff090711 };
+    const juce::Colour panel   { 0xff171322 };
+    const juce::Colour pink    { 0xffff168b };
+    const juce::Colour orange  { 0xffff8b36 };
+    const juce::Colour cyan    { 0xff28d8ed };
+    const juce::Colour purple  { 0xffb044ff };
+    const juce::Colour white   { 0xfffff3f5 };
 
     void drawWave (juce::Graphics& g, juce::Rectangle<float> r, juce::Colour c, int seed)
     {
@@ -49,15 +50,15 @@ MIRStemSplitterAudioProcessorEditor::MIRStemSplitterAudioProcessorEditor
     addAndMakeVisible (inputLabel);
     addAndMakeVisible (statusLabel);
 
-    qualityBox.addItem ("BALANCED", 1);
-    qualityBox.addItem ("MAXIMUM QUALITY", 2);
-    qualityBox.addItem ("FAST / LOW MEMORY", 3);
-    qualityBox.setSelectedId (1);
+    qualityBox.addItem ("FAST / LOW MEMORY", 1);
+    qualityBox.addItem ("BALANCED", 2);
+    qualityBox.addItem ("MAXIMUM QUALITY", 3);
+    qualityBox.setSelectedId (2);
 
     inputLabel.setText ("No audio selected", juce::dontSendNotification);
     inputLabel.setColour (juce::Label::textColourId, white);
     inputLabel.setFont (juce::Font (15.0f));
-    statusLabel.setText (statusText, juce::dontSendNotification);
+    statusLabel.setText ("READY  |  OFFLINE AI STEM SEPARATION", juce::dontSendNotification);
     statusLabel.setColour (juce::Label::textColourId, juce::Colour (0xffffb2d6));
     statusLabel.setFont (juce::Font (12.0f));
 
@@ -65,8 +66,40 @@ MIRStemSplitterAudioProcessorEditor::MIRStemSplitterAudioProcessorEditor
     separateButton.onClick = [this] { startSeparation(); };
     exportButton.onClick = [this]
     {
-        statusLabel.setText ("EXPORT WILL BE AVAILABLE AFTER AI ENGINE INTEGRATION", juce::dontSendNotification);
+        if (outputFolder.isDirectory())
+            outputFolder.startAsProcess();
+        else
+            statusLabel.setText ("SEPARATE A TRACK FIRST TO CREATE THE STEM FOLDER",
+                                 juce::dontSendNotification);
     };
+}
+
+MIRStemSplitterAudioProcessorEditor::~MIRStemSplitterAudioProcessorEditor()
+{
+    stopTimer();
+    // Do not leave a detached AI worker running if the plugin window is closed.
+    if (workerProcess.isRunning())
+        workerProcess.kill();
+}
+
+juce::File MIRStemSplitterAudioProcessorEditor::findWorkerExecutable() const
+{
+    const auto programFiles = juce::SystemStats::getEnvironmentVariable (
+        "ProgramW6432", "C:\\Program Files");
+    return juce::File (programFiles)
+        .getChildFile ("MIR")
+        .getChildFile ("Stem Splitter")
+        .getChildFile ("Worker")
+        .getChildFile ("MIRStemWorker.exe");
+}
+
+bool MIRStemSplitterAudioProcessorEditor::allStemsExist() const
+{
+    const juce::String names[] { "Vocals.wav", "Drums.wav", "Bass.wav", "Other.wav" };
+    for (const auto& name : names)
+        if (! outputFolder.getChildFile (name).existsAsFile())
+            return false;
+    return true;
 }
 
 void MIRStemSplitterAudioProcessorEditor::chooseAudio()
@@ -75,15 +108,112 @@ void MIRStemSplitterAudioProcessorEditor::chooseAudio()
                        | juce::FileBrowserComponent::canSelectFiles,
         [this] (const juce::FileChooser& fc)
         {
-            const auto f = fc.getResult();
-            if (f.existsAsFile())
-                inputLabel.setText (f.getFileName(), juce::dontSendNotification);
+            const auto file = fc.getResult();
+            if (file.existsAsFile())
+            {
+                selectedAudioFile = file;
+                inputLabel.setText (file.getFileName(), juce::dontSendNotification);
+                outputFolder = file.getParentDirectory().getChildFile (
+                    file.getFileNameWithoutExtension() + "_MIR_Stems");
+                statusLabel.setText ("READY TO SEPARATE  |  OUTPUT: " + outputFolder.getFullPathName(),
+                                     juce::dontSendNotification);
+            }
         });
 }
 
 void MIRStemSplitterAudioProcessorEditor::startSeparation()
 {
-    statusLabel.setText ("AI SEPARATION ENGINE IS NOT CONNECTED IN THIS BUILD", juce::dontSendNotification);
+    if (workerProcess.isRunning())
+    {
+        statusLabel.setText ("SEPARATION IS ALREADY RUNNING", juce::dontSendNotification);
+        return;
+    }
+
+    if (! selectedAudioFile.existsAsFile())
+    {
+        statusLabel.setText ("LOAD AN AUDIO FILE FIRST", juce::dontSendNotification);
+        return;
+    }
+
+    const auto worker = findWorkerExecutable();
+    if (! worker.existsAsFile())
+    {
+        statusLabel.setText ("AI WORKER NOT INSTALLED  |  INSTALL THE MIR SETUP PACKAGE",
+                             juce::dontSendNotification);
+        return;
+    }
+
+    const auto folderResult = outputFolder.createDirectory();
+    if (folderResult.failed())
+    {
+        statusLabel.setText ("CANNOT CREATE OUTPUT FOLDER: " + folderResult.getErrorMessage(),
+                             juce::dontSendNotification);
+        return;
+    }
+
+    const auto quality = qualityBox.getSelectedId() == 1 ? "fast"
+                       : qualityBox.getSelectedId() == 3 ? "maximum" : "balanced";
+
+    juce::StringArray arguments;
+    arguments.add (worker.getFullPathName());
+    arguments.add ("--input");
+    arguments.add (selectedAudioFile.getFullPathName());
+    arguments.add ("--output");
+    arguments.add (outputFolder.getFullPathName());
+    arguments.add ("--quality");
+    arguments.add (quality);
+
+    workerOutput.clear();
+    if (! workerProcess.start (arguments, juce::ChildProcess::wantStdOut
+                                         | juce::ChildProcess::wantStdErr))
+    {
+        statusLabel.setText ("COULD NOT START THE MIR AI WORKER", juce::dontSendNotification);
+        return;
+    }
+
+    loadButton.setEnabled (false);
+    separateButton.setEnabled (false);
+    exportButton.setEnabled (false);
+    statusLabel.setText ("PROCESSING  |  AI STEM SEPARATION STARTED — THIS MAY TAKE A WHILE",
+                         juce::dontSendNotification);
+    startTimer (500);
+}
+
+void MIRStemSplitterAudioProcessorEditor::timerCallback()
+{
+    std::array<char, 4096> buffer {};
+    for (;;)
+    {
+        const auto bytes = workerProcess.readProcessOutput (buffer.data(), (int) buffer.size());
+        if (bytes <= 0)
+            break;
+        workerOutput += juce::String::fromUTF8 (buffer.data(), bytes);
+        if (workerOutput.length() > 6000)
+            workerOutput = workerOutput.substring (workerOutput.length() - 6000);
+    }
+
+    if (workerProcess.isRunning())
+        return;
+
+    stopTimer();
+    loadButton.setEnabled (true);
+    separateButton.setEnabled (true);
+    exportButton.setEnabled (true);
+
+    if (workerProcess.getExitCode() == 0 && allStemsExist())
+    {
+        statusLabel.setText ("SEPARATION COMPLETE  |  VOCALS / DRUMS / BASS / OTHER SAVED",
+                             juce::dontSendNotification);
+    }
+    else
+    {
+        auto error = outputFolder.getChildFile ("MIR-separation-error.txt");
+        auto message = error.existsAsFile()
+            ? error.loadFileAsString().substring (0, 180)
+            : "Exit code " + juce::String ((int) workerProcess.getExitCode());
+        statusLabel.setText ("SEPARATION FAILED  |  " + message.replaceCharacters ("\r\n", "  "),
+                             juce::dontSendNotification);
+    }
 }
 
 void MIRStemSplitterAudioProcessorEditor::paint (juce::Graphics& g)
