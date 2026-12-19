@@ -13,10 +13,62 @@ from pathlib import Path
 
 # Keep the worker from overwhelming older desktop CPUs. Set these before
 # importing PyTorch / numerical libraries so their thread pools obey the cap.
-CPU_THREADS = 2
+# Reserve at least one logical CPU for the DAW/Windows. Cap inference at
+# two threads on old machines instead of letting PyTorch consume every core.
+CPU_THREADS = min(2, max(1, (os.cpu_count() or 2) - 1))
 for _thread_env in ("OMP_NUM_THREADS", "MKL_NUM_THREADS",
                     "OPENBLAS_NUM_THREADS", "NUMEXPR_NUM_THREADS"):
     os.environ[_thread_env] = str(CPU_THREADS)
+
+
+def get_memory_info_gb() -> tuple[float, float]:
+    """Return (total physical RAM, currently available RAM) in GiB."""
+    try:
+        if os.name == "nt":
+            import ctypes
+
+            class MEMORYSTATUSEX(ctypes.Structure):
+                _fields_ = [
+                    ("dwLength", ctypes.c_ulong),
+                    ("dwMemoryLoad", ctypes.c_ulong),
+                    ("ullTotalPhys", ctypes.c_ulonglong),
+                    ("ullAvailPhys", ctypes.c_ulonglong),
+                    ("ullTotalPageFile", ctypes.c_ulonglong),
+                    ("ullAvailPageFile", ctypes.c_ulonglong),
+                    ("ullTotalVirtual", ctypes.c_ulonglong),
+                    ("ullAvailVirtual", ctypes.c_ulonglong),
+                    ("ullAvailExtendedVirtual", ctypes.c_ulonglong),
+                ]
+
+            status = MEMORYSTATUSEX()
+            status.dwLength = ctypes.sizeof(MEMORYSTATUSEX)
+            if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
+                scale = float(1024 ** 3)
+                return status.ullTotalPhys / scale, status.ullAvailPhys / scale
+
+        page_size = float(os.sysconf("SC_PAGE_SIZE"))
+        total_pages = float(os.sysconf("SC_PHYS_PAGES"))
+        available_pages = float(os.sysconf("SC_AVPHYS_PAGES"))
+        scale = 1024 ** 3
+        return total_pages * page_size / scale, available_pages * page_size / scale
+    except Exception:
+        return 0.0, 0.0
+
+
+def choose_resource_quality(requested_quality: str,
+                            total_ram_gb: float,
+                            available_ram_gb: float) -> str:
+    """Automatically reduce inference memory on older/low-memory systems."""
+    effective = requested_quality
+    low_total_ram = 0.0 < total_ram_gb < 12.0
+    low_available_ram = 0.0 < available_ram_gb < 3.5
+
+    if low_total_ram or low_available_ram:
+        if effective == "maximum":
+            effective = "balanced"
+        if low_total_ram or low_available_ram < 3.5:
+            effective = "fast"
+    return effective
 
 
 def set_worker_priority() -> None:
@@ -241,19 +293,25 @@ def run_demucs(input_file: Path, work_dir: Path, quality: str) -> tuple[str, str
     except RuntimeError:
         pass
 
+    total_ram_gb, available_ram_gb = get_memory_info_gb()
+    effective_quality = choose_resource_quality(quality, total_ram_gb, available_ram_gb)
+    emit(f"System RAM: {total_ram_gb:.1f} GB total / {available_ram_gb:.1f} GB available")
+    emit(f"CPU threads: {CPU_THREADS}; worker priority: below normal")
+    if effective_quality != quality:
+        emit(f"Low-memory profile: changing {quality} to {effective_quality}")
+
     requested_device = "cpu"
     if torch.cuda.is_available():
         try:
             free_bytes, total_bytes = torch.cuda.mem_get_info()
             free_gb = free_bytes / (1024 ** 3)
             total_gb = total_bytes / (1024 ** 3)
-            emit(f"GPU memory available: {free_gb:.2f} GB / {total_gb:.2f} GB")
-            # FL Studio and Windows share the same GPU. Avoid starting a
-            # model that is likely to exhaust the host's remaining VRAM.
-            if free_gb >= 2.5:
+            emit(f"GPU memory: {free_gb:.2f} GB free / {total_gb:.2f} GB total")
+            # Keep headroom for FL Studio, Windows and the display driver.
+            if free_gb >= 2.5 and available_ram_gb >= 2.0:
                 requested_device = "cuda"
             else:
-                emit("Using CPU to protect the DAW: less than 2.5 GB GPU memory is free.")
+                emit("Using CPU fallback to preserve GPU/RAM headroom for the DAW.")
         except Exception as exc:
             emit(f"GPU memory check failed; using CPU for stability ({exc})")
 
@@ -263,9 +321,8 @@ def run_demucs(input_file: Path, work_dir: Path, quality: str) -> tuple[str, str
         except Exception:
             pass
 
-    emit(f"Preparing Demucs ({quality}) on {requested_device.upper()}")
-    emit(f"CPU thread limit: {CPU_THREADS}; worker priority: below normal")
-    args = make_demucs_args(input_file, work_dir, requested_device, quality)
+    emit(f"Preparing Demucs ({effective_quality}) on {requested_device.upper()}")
+    args = make_demucs_args(input_file, work_dir, requested_device, effective_quality)
 
     def invoke_demucs(cli_args: list[str]) -> None:
         previous_argv = sys.argv
@@ -277,7 +334,7 @@ def run_demucs(input_file: Path, work_dir: Path, quality: str) -> tuple[str, str
 
     try:
         invoke_demucs(args)
-        return args[args.index("-n") + 1], requested_device
+        return args[args.index("-n") + 1], requested_device, effective_quality
     except Exception as exc:
         if requested_device != "cuda":
             raise
@@ -288,9 +345,14 @@ def run_demucs(input_file: Path, work_dir: Path, quality: str) -> tuple[str, str
             pass
         shutil.rmtree(work_dir, ignore_errors=True)
         work_dir.mkdir(parents=True, exist_ok=True)
-        cpu_args = make_demucs_args(input_file, work_dir, "cpu", quality)
+
+        cpu_quality = effective_quality
+        if available_ram_gb > 0.0 and available_ram_gb < 6.0:
+            cpu_quality = "fast"
+            emit("Reducing to the low-memory model for CPU fallback.")
+        cpu_args = make_demucs_args(input_file, work_dir, "cpu", cpu_quality)
         invoke_demucs(cpu_args)
-        return cpu_args[cpu_args.index("-n") + 1], "cpu"
+        return cpu_args[cpu_args.index("-n") + 1], "cpu", cpu_quality
 
 
 def main() -> int:
@@ -334,6 +396,9 @@ def main() -> int:
         print("torch=" + torch.__version__, flush=True)
         print("cuda_available=" + str(torch.cuda.is_available()), flush=True)
         print("cpu_thread_limit=" + str(CPU_THREADS), flush=True)
+        total_ram_gb, available_ram_gb = get_memory_info_gb()
+        print(f"system_ram_gb={total_ram_gb:.2f}", flush=True)
+        print(f"available_ram_gb={available_ram_gb:.2f}", flush=True)
         print("ffmpeg=" + ffmpeg_path, flush=True)
         print("ffprobe=" + ffprobe_path, flush=True)
         print("torchaudio_backends=" + audio_backends, flush=True)
@@ -412,7 +477,7 @@ def main() -> int:
                 demucs_input = cropped
                 emit(f"Separating selected range: {args.start:.2f}s to {args.end if args.end is not None else 'end'}")
 
-            model, device = run_demucs(demucs_input, work_dir, args.quality)
+            model, device, effective_quality = run_demucs(demucs_input, work_dir, args.quality)
 
             track_folder = work_dir / model / demucs_input.stem
             found = {
@@ -433,8 +498,11 @@ def main() -> int:
             "input": str(input_file),
             "model": model,
             "device": device,
-            "quality": args.quality,
+            "requested_quality": args.quality,
+            "quality": effective_quality,
             "cpu_threads": CPU_THREADS,
+            "system_ram_gb": round(total_ram_gb, 2),
+            "available_ram_gb_at_start_gb": round(available_ram_gb, 2),
             "bpm": analysis.get("bpm"),
             "key": analysis.get("key"),
             "key_confidence": analysis.get("key_confidence"),
