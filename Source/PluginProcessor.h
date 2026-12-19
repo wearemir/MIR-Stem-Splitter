@@ -47,6 +47,7 @@ public:
 
 private:
     juce::AudioFormatManager audioFormatManager;
+    juce::TimeSliceThread readAheadThread { "MIR Preview Read Ahead" };
     // Reader sources must outlive the transports that reference them.
     std::unique_ptr<juce::AudioFormatReaderSource> sourceReader;
     std::array<std::unique_ptr<juce::AudioFormatReaderSource>, 4> stemReaders;
