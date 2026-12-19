@@ -6,6 +6,7 @@ MIRStemSplitterAudioProcessor::MIRStemSplitterAudioProcessor()
         .withInput  ("Input",  juce::AudioChannelSet::stereo(), true)
         .withOutput ("Output", juce::AudioChannelSet::stereo(), true))
 {
+    readAheadThread.startThread();
     audioFormatManager.registerBasicFormats();
     for (auto& value : stemMuted) value.store (false);
     for (auto& value : stemSolo) value.store (false);
@@ -18,6 +19,7 @@ MIRStemSplitterAudioProcessor::~MIRStemSplitterAudioProcessor()
     sourceTransport.setSource (nullptr);
     for (auto& transport : stemTransports)
         transport.setSource (nullptr);
+    readAheadThread.stopThread (2000);
     sourceReader.reset();
     for (auto& reader : stemReaders)
         reader.reset();
@@ -56,7 +58,7 @@ bool MIRStemSplitterAudioProcessor::loadSourcePreview (const juce::File& file)
     sourceTransport.setSource (nullptr);
     sourceReader.reset();
     sourceReader = std::make_unique<juce::AudioFormatReaderSource> (reader, true);
-    sourceTransport.setSource (sourceReader.get(), 32768, nullptr, reader->sampleRate);
+    sourceTransport.setSource (sourceReader.get(), 32768, &readAheadThread, reader->sampleRate);
     sourceTransport.setPosition (0.0);
     return true;
 }
@@ -121,7 +123,7 @@ bool MIRStemSplitterAudioProcessor::loadStemPreview (int stemIndex, const juce::
     stemReaders[(size_t) stemIndex].reset();
     stemReaders[(size_t) stemIndex] =
         std::make_unique<juce::AudioFormatReaderSource> (reader, true);
-    transport.setSource (stemReaders[(size_t) stemIndex].get(), 32768, nullptr, reader->sampleRate);
+    transport.setSource (stemReaders[(size_t) stemIndex].get(), 32768, &readAheadThread, reader->sampleRate);
     transport.setPosition (0.0);
     stemLoaded[(size_t) stemIndex].store (true);
     stemMuted[(size_t) stemIndex].store (false);
