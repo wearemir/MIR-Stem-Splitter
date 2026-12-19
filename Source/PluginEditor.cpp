@@ -787,7 +787,7 @@ void MIRStemSplitterAudioProcessorEditor::paint (juce::Graphics& g)
         g.drawText (names[i], row.getX() + 14, row.getY(), 102, row.getHeight(),
                     juce::Justification::centredLeft);
 
-        auto waveformArea = row.reduced (2, 5).withTrimmedLeft (120).withTrimmedRight (146).toFloat();
+        auto waveformArea = row.reduced (2, 5).withTrimmedLeft (120).withTrimmedRight (146);
         if (stemThumbnails[(size_t) i] != nullptr
             && stemThumbnails[(size_t) i]->getNumChannels() > 0)
         {
@@ -797,7 +797,7 @@ void MIRStemSplitterAudioProcessorEditor::paint (juce::Graphics& g)
         }
         else
         {
-            drawWave (g, waveformArea, trackColours[i], i + 1);
+            drawWave (g, waveformArea.toFloat(), trackColours[i], i + 1);
         }
     }
 }
