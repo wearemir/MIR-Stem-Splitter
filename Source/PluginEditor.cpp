@@ -389,7 +389,7 @@ void MIRStemSplitterAudioProcessorEditor::beginTrackAnalysis()
     arguments.add ("--input"); arguments.add (selectedAudioFile.getFullPathName());
     arguments.add ("--output"); arguments.add (analysisFolder.getFullPathName());
     arguments.add ("--analyse-only");
-    const analysisLog = analysisFolder.getChildFile ("MIR-analysis.log");
+    const auto analysisLog = analysisFolder.getChildFile ("MIR-analysis.log");
     arguments.add ("--log-file");
     arguments.add (analysisLog.getFullPathName());
     analysisOutput.clear();
