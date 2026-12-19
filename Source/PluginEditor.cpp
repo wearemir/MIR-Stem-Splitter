@@ -1,6 +1,7 @@
 #include "PluginEditor.h"
 #include "BinaryData.h"
 #include <array>
+#include <cmath>
 
 namespace
 {
@@ -10,17 +11,20 @@ namespace
     const juce::Colour border   { 0xff4a4a4a };
     const juce::Colour white    { 0xfff4f4f4 };
     const juce::Colour muted    { 0xffa5a5a5 };
+    const juce::Colour accent   { 0xffff168b };
 
     const juce::Colour trackColours[]
     {
-        juce::Colour (0xfff4f4f4),
-        juce::Colour (0xffc9c9c9),
-        juce::Colour (0xff999999),
-        juce::Colour (0xff6c6c6c)
+        juce::Colour (0xffff168b),
+        juce::Colour (0xffff9a28),
+        juce::Colour (0xff24d7df),
+        juce::Colour (0xffb044ff)
     };
 
     void drawWave (juce::Graphics& g, juce::Rectangle<float> r, juce::Colour c, int seed)
     {
+        if (r.getWidth() <= 0.0f || r.getHeight() <= 2.0f)
+            return;
         juce::Path p;
         const auto mid = r.getCentreY();
         const auto maxAmplitude = juce::jmax (2.0f, r.getHeight() * 0.40f);
@@ -33,14 +37,19 @@ namespace
             p.lineTo (r.getX() + (float) x + 1.0f, mid + a);
         }
         g.setColour (c.withAlpha (0.88f));
-        g.strokePath (p, juce::PathStrokeType (1.35f));
+        g.strokePath (p, juce::PathStrokeType (1.25f));
     }
+
     struct EditorLayout
     {
         juce::Rectangle<int> header, fileBar, sourceWaveform, controlsPanel;
-        juce::Rectangle<int> loadButton, inputLabel, qualityBox;
-        juce::Rectangle<int> separateButton, exportButton, statusLabel;
+        juce::Rectangle<int> loadButton, playSourceButton, rangeButton;
+        juce::Rectangle<int> inputLabel, analysisLabel, qualityBox;
+        juce::Rectangle<int> playStemsButton, separateButton, exportButton, statusLabel;
         std::array<juce::Rectangle<int>, 4> stemRows;
+        std::array<juce::Rectangle<int>, 4> stemExportButtons;
+        std::array<juce::Rectangle<int>, 4> stemMuteButtons;
+        std::array<juce::Rectangle<int>, 4> stemSoloButtons;
     };
 
     EditorLayout makeEditorLayout (juce::Rectangle<int> bounds)
@@ -48,82 +57,141 @@ namespace
         EditorLayout layout;
         const int width = bounds.getWidth();
         const int height = bounds.getHeight();
-        const int margin = juce::jmax (14, juce::roundToInt (width * 0.02f));
+        const int margin = juce::jmax (12, juce::roundToInt (width * 0.02f));
 
-        const int headerHeight = juce::jlimit (96, 148, juce::roundToInt (height * 0.20f));
-        const int controlsHeight = juce::jlimit (108, 136, juce::roundToInt (height * 0.23f));
-        const int panelY = juce::jmax (headerHeight + 210, height - controlsHeight - 12);
+        const int headerHeight = juce::jlimit (82, 136, juce::roundToInt (height * 0.18f));
+        const int controlsHeight = juce::jlimit (100, 130, juce::roundToInt (height * 0.20f));
+        const int panelY = juce::jmax (headerHeight + 196, height - controlsHeight - 10);
 
         layout.header = { 0, 0, width, headerHeight };
-        layout.fileBar = { margin, headerHeight + 10, width - 2 * margin, 36 };
-        layout.controlsPanel = { margin, panelY, width - 2 * margin, height - panelY - 12 };
+        layout.fileBar = { margin, headerHeight + 8, width - 2 * margin, 36 };
+        layout.controlsPanel = { margin, panelY, width - 2 * margin, height - panelY - 10 };
 
-        const int loadWidth = juce::jmin (145, juce::jmax (104, width / 6));
-        const int qualityWidth = juce::jmin (240, juce::jmax (150, width / 4));
-        const int loadX = margin + 2;
+        const int loadWidth = juce::jmin (118, juce::jmax (92, width / 9));
+        const int playWidth = juce::jmin (112, juce::jmax (84, width / 10));
+        const int rangeWidth = juce::jmin (126, juce::jmax (94, width / 9));
+        const int qualityWidth = juce::jmin (190, juce::jmax (140, width / 5));
+        int x = margin + 2;
+        layout.loadButton = { x, layout.fileBar.getY(), loadWidth, 36 }; x += loadWidth + 7;
+        layout.playSourceButton = { x, layout.fileBar.getY(), playWidth, 36 }; x += playWidth + 7;
+        layout.rangeButton = { x, layout.fileBar.getY(), rangeWidth, 36 }; x += rangeWidth + 10;
         const int qualityX = width - margin - qualityWidth - 2;
-        layout.loadButton = { loadX, layout.fileBar.getY(), loadWidth, 36 };
+        const int analysisWidth = juce::jmin (146, juce::jmax (110, width / 8));
         layout.qualityBox = { qualityX, layout.fileBar.getY(), qualityWidth, 36 };
-        const int labelX = layout.loadButton.getRight() + 12;
-        layout.inputLabel = { labelX, layout.fileBar.getY(),
-                              juce::jmax (40, qualityX - labelX - 12), 36 };
+        layout.analysisLabel = { juce::jmax (x, qualityX - analysisWidth - 8),
+                                 layout.fileBar.getY(), analysisWidth, 36 };
+        layout.inputLabel = { x, layout.fileBar.getY(),
+                              juce::jmax (30, layout.analysisLabel.getX() - x - 8), 36 };
 
-        const int waveformY = layout.fileBar.getBottom() + 10;
-        const int waveformHeight = juce::jlimit (42, 68, juce::roundToInt (height * 0.10f));
+        const int waveformY = layout.fileBar.getBottom() + 9;
+        const int waveformHeight = juce::jlimit (40, 66, juce::roundToInt (height * 0.09f));
         layout.sourceWaveform = { margin + 2, waveformY, width - 2 * margin - 4, waveformHeight };
 
-        const int stemTop = layout.sourceWaveform.getBottom() + 9;
-        const int stemBottom = layout.controlsPanel.getY() - 10;
-        const int stemGap = juce::jlimit (3, 5, juce::roundToInt (height * 0.008f));
-        const int rowHeight = juce::jmax (18, (stemBottom - stemTop - 3 * stemGap) / 4);
+        const int stemTop = layout.sourceWaveform.getBottom() + 8;
+        const int stemBottom = layout.controlsPanel.getY() - 8;
+        const int stemGap = juce::jlimit (3, 5, juce::roundToInt (height * 0.007f));
+        const int rowHeight = juce::jmax (17, (stemBottom - stemTop - 3 * stemGap) / 4);
+        const int outWidth = 38, muteWidth = 48, soloWidth = 44, controlGap = 4;
+        const int controlsWidth = outWidth + muteWidth + soloWidth + 2 * controlGap;
         for (int i = 0; i < 4; ++i)
-            layout.stemRows[(size_t) i] = { margin + 2, stemTop + i * (rowHeight + stemGap),
-                                            width - 2 * margin - 4, rowHeight };
+        {
+            auto row = juce::Rectangle<int> (margin + 2, stemTop + i * (rowHeight + stemGap),
+                                             width - 2 * margin - 4, rowHeight);
+            layout.stemRows[(size_t) i] = row;
+            const int buttonsX = row.getRight() - controlsWidth - 6;
+            layout.stemExportButtons[(size_t) i] = { buttonsX, row.getY() + 2, outWidth, juce::jmax (16, row.getHeight() - 4) };
+            layout.stemMuteButtons[(size_t) i] = { buttonsX + outWidth + controlGap, row.getY() + 2, muteWidth, juce::jmax (16, row.getHeight() - 4) };
+            layout.stemSoloButtons[(size_t) i] = { buttonsX + outWidth + controlGap + muteWidth + controlGap, row.getY() + 2, soloWidth, juce::jmax (16, row.getHeight() - 4) };
+        }
 
-        const auto panel = layout.controlsPanel;
-        const int buttonHeight = juce::jlimit (36, 46, panel.getHeight() / 3);
-        const int buttonY = panel.getY() + 30;
-        const int buttonWidth = juce::jmin (220, juce::jmax (150, width / 5));
-        const int exportWidth = juce::jmin (205, juce::jmax (150, width / 5));
-        layout.separateButton = { (width - buttonWidth) / 2, buttonY, buttonWidth, buttonHeight };
-        layout.exportButton = { width - margin - exportWidth - 8, buttonY, exportWidth, buttonHeight };
-        layout.statusLabel = { panel.getX() + 18, panel.getBottom() - 26,
-                               panel.getWidth() - 36, 18 };
+        const auto controlPanel = layout.controlsPanel;
+        const int buttonHeight = juce::jlimit (34, 44, controlPanel.getHeight() / 3);
+        const int buttonY = controlPanel.getY() + 30;
+        const int playStemsWidth = juce::jmin (150, juce::jmax (110, width / 7));
+        const int separateWidth = juce::jmin (210, juce::jmax (150, width / 5));
+        const int exportWidth = juce::jmin (190, juce::jmax (140, width / 6));
+        layout.playStemsButton = { controlPanel.getX() + 18, buttonY, playStemsWidth, buttonHeight };
+        layout.separateButton = { (width - separateWidth) / 2, buttonY, separateWidth, buttonHeight };
+        layout.exportButton = { controlPanel.getRight() - exportWidth - 18, buttonY, exportWidth, buttonHeight };
+        layout.statusLabel = { controlPanel.getX() + 18, controlPanel.getBottom() - 24,
+                               controlPanel.getWidth() - 36, 17 };
         return layout;
     }
 
+    juce::String sanitiseKeyForFilename (juce::String key)
+    {
+        key = key.replace (" ", "-");
+        key = key.replace ("#", "sharp");
+        key = key.replace ("b", "flat");
+        return key.retainCharacters ("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_");
+    }
 }
 
 MIRStemSplitterAudioProcessorEditor::MIRStemSplitterAudioProcessorEditor
     (MIRStemSplitterAudioProcessor& p)
     : AudioProcessorEditor (&p), audioProcessor (p)
 {
-    setSize (1040, 720);
-
+    setSize (1120, 760);
     audioFormatManager.registerBasicFormats();
     audioThumbnail.addChangeListener (this);
+    for (int i = 0; i < 4; ++i)
+    {
+        stemThumbnails[(size_t) i] = std::make_unique<juce::AudioThumbnail> (512, audioFormatManager, thumbnailCache);
+        stemThumbnails[(size_t) i]->addChangeListener (this);
+
+        stemExportButtons[(size_t) i].setButtonText ("OUT");
+        stemExportButtons[(size_t) i].setClickingTogglesState (true);
+        stemExportButtons[(size_t) i].setToggleState (true, juce::dontSendNotification);
+        stemMuteButtons[(size_t) i].setButtonText ("MUTE");
+        stemMuteButtons[(size_t) i].setClickingTogglesState (true);
+        stemSoloButtons[(size_t) i].setButtonText ("SOLO");
+        stemSoloButtons[(size_t) i].setClickingTogglesState (true);
+
+        addAndMakeVisible (stemExportButtons[(size_t) i]);
+        addAndMakeVisible (stemMuteButtons[(size_t) i]);
+        addAndMakeVisible (stemSoloButtons[(size_t) i]);
+
+        stemMuteButtons[(size_t) i].onClick = [this, i]
+        {
+            audioProcessor.setStemMuted (i, stemMuteButtons[(size_t) i].getToggleState());
+        };
+        stemSoloButtons[(size_t) i].onClick = [this, i]
+        {
+            audioProcessor.setStemSolo (i, stemSoloButtons[(size_t) i].getToggleState());
+        };
+    }
 
     const auto logoSvg = juce::String::fromUTF8 (BinaryData::mir_logo_svg, BinaryData::mir_logo_svgSize);
     if (auto xml = juce::XmlDocument::parse (logoSvg))
         logoDrawable = juce::Drawable::createFromSVG (*xml);
 
-    auto styleButton = [] (juce::TextButton& b)
+    auto styleButton = [] (juce::TextButton& button, juce::Colour onColour = accent)
     {
-        b.setColour (juce::TextButton::buttonColourId, surface);
-        b.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xff393939));
-        b.setColour (juce::TextButton::textColourOffId, white);
-        b.setColour (juce::TextButton::textColourOnId, white);
+        button.setColour (juce::TextButton::buttonColourId, surface);
+        button.setColour (juce::TextButton::buttonOnColourId, onColour.withAlpha (0.75f));
+        button.setColour (juce::TextButton::textColourOffId, white);
+        button.setColour (juce::TextButton::textColourOnId, white);
+        button.setColour (juce::TextButton::outlineColourId, border);
     };
-
     styleButton (loadButton);
-    styleButton (separateButton);
+    styleButton (playSourceButton, accent);
+    styleButton (rangeButton, accent);
+    styleButton (playStemsButton, accent);
+    styleButton (separateButton, accent);
     styleButton (exportButton);
 
+    rangeButton.setClickingTogglesState (true);
+    playStemsButton.setClickingTogglesState (true);
+
     addAndMakeVisible (loadButton);
+    addAndMakeVisible (playSourceButton);
+    addAndMakeVisible (rangeButton);
+    addAndMakeVisible (playStemsButton);
     addAndMakeVisible (separateButton);
     addAndMakeVisible (exportButton);
     addAndMakeVisible (qualityBox);
     addAndMakeVisible (inputLabel);
+    addAndMakeVisible (analysisLabel);
     addAndMakeVisible (statusLabel);
 
     qualityBox.addItem ("FAST / LOW MEMORY", 1);
@@ -137,13 +205,47 @@ MIRStemSplitterAudioProcessorEditor::MIRStemSplitterAudioProcessorEditor
 
     inputLabel.setText ("No audio selected", juce::dontSendNotification);
     inputLabel.setColour (juce::Label::textColourId, white);
-    inputLabel.setFont (juce::Font (14.0f));
-
+    inputLabel.setFont (juce::Font (13.0f));
+    analysisLabel.setText ("BPM --  |  KEY --", juce::dontSendNotification);
+    analysisLabel.setColour (juce::Label::textColourId, muted);
+    analysisLabel.setFont (juce::Font (11.0f));
     statusLabel.setText ("READY  |  OFFLINE AI STEM SEPARATION", juce::dontSendNotification);
     statusLabel.setColour (juce::Label::textColourId, muted);
-    statusLabel.setFont (juce::Font (11.5f));
+    statusLabel.setFont (juce::Font (11.0f));
 
     loadButton.onClick = [this] { chooseAudio(); };
+    playSourceButton.onClick = [this]
+    {
+        if (audioProcessor.isSourcePlaying())
+        {
+            audioProcessor.pauseSourcePreview();
+            playSourceButton.setButtonText ("PLAY SOURCE");
+        }
+        else
+        {
+            playStemsButton.setToggleState (false, juce::dontSendNotification);
+            audioProcessor.playSourcePreview();
+            playSourceButton.setButtonText ("PAUSE SOURCE");
+        }
+    };
+    rangeButton.onClick = [this]
+    {
+        statusLabel.setText (rangeButton.getToggleState()
+            ? "RANGE MODE  |  DRAG ACROSS THE SOURCE WAVEFORM"
+            : "FULL TRACK SELECTED", juce::dontSendNotification);
+    };
+    playStemsButton.onClick = [this]
+    {
+        if (playStemsButton.getToggleState())
+        {
+            playSourceButton.setButtonText ("PLAY SOURCE");
+            audioProcessor.playStemPreviews();
+        }
+        else
+        {
+            audioProcessor.stopAllPreviews();
+        }
+    };
     separateButton.onClick = [this] { startSeparation(); };
     exportButton.onClick = [this]
     {
@@ -159,45 +261,51 @@ MIRStemSplitterAudioProcessorEditor::~MIRStemSplitterAudioProcessorEditor()
 {
     stopTimer();
     audioThumbnail.removeChangeListener (this);
-    // Do not leave a detached AI worker running if the plugin window is closed.
+    for (auto& thumbnail : stemThumbnails)
+        if (thumbnail != nullptr)
+            thumbnail->removeChangeListener (this);
+    audioProcessor.stopAllPreviews();
     if (workerProcess.isRunning())
         workerProcess.kill();
+    if (analysisProcess.isRunning())
+        analysisProcess.kill();
 }
 
 juce::File MIRStemSplitterAudioProcessorEditor::findWorkerExecutable() const
 {
-    // First check the standard MIR installation location.
     const auto programFiles = juce::SystemStats::getEnvironmentVariable (
         "ProgramW6432", "C:\\Program Files");
     const auto standardWorker = juce::File (programFiles)
-        .getChildFile ("MIR")
-        .getChildFile ("Stem Splitter")
-        .getChildFile ("Worker")
-        .getChildFile ("MIRStemWorker.exe");
-
+        .getChildFile ("MIR").getChildFile ("Stem Splitter")
+        .getChildFile ("Worker").getChildFile ("MIRStemWorker.exe");
     if (standardWorker.existsAsFile())
         return standardWorker;
 
-    // Also support the FL Studio portable/custom installation layout:
-    // <FL Studio folder>\\Plugins\\Fruity\\Generators\\Stem Splitter\\Worker
-    const auto hostApplication = juce::File::getSpecialLocation (
-        juce::File::currentApplicationFile);
-    const auto flStudioWorker = hostApplication.getParentDirectory()
-        .getChildFile ("Plugins")
-        .getChildFile ("Fruity")
-        .getChildFile ("Generators")
-        .getChildFile ("Stem Splitter")
-        .getChildFile ("Worker")
-        .getChildFile ("MIRStemWorker.exe");
-
-    return flStudioWorker;
+    const auto hostApplication = juce::File::getSpecialLocation (juce::File::currentApplicationFile);
+    return hostApplication.getParentDirectory()
+        .getChildFile ("Plugins").getChildFile ("Fruity")
+        .getChildFile ("Generators").getChildFile ("Stem Splitter")
+        .getChildFile ("Worker").getChildFile ("MIRStemWorker.exe");
 }
 
-bool MIRStemSplitterAudioProcessorEditor::allStemsExist() const
+juce::String MIRStemSplitterAudioProcessorEditor::stemName (int index) const
 {
-    const juce::String names[] { "Vocals.wav", "Drums.wav", "Bass.wav", "Other.wav" };
-    for (const auto& name : names)
-        if (! outputFolder.getChildFile (name).existsAsFile())
+    const juce::String names[] { "Vocals", "Drums", "Bass", "Other" };
+    return juce::isPositiveAndBelow (index, 4) ? names[index] : "Stem";
+}
+
+juce::String MIRStemSplitterAudioProcessorEditor::stemOutputName (int index) const
+{
+    const auto bpmText = detectedBpm > 0.0 ? juce::String ((int) std::round (detectedBpm)) : "Unknown";
+    const auto keyText = sanitiseKeyForFilename (detectedKey.isNotEmpty() ? detectedKey : "Unknown");
+    return stemName (index) + "_" + keyText + "_" + bpmText + "BPM.wav";
+}
+
+bool MIRStemSplitterAudioProcessorEditor::allRequestedStemsExist() const
+{
+    for (int i = 0; i < 4; ++i)
+        if (stemExportButtons[(size_t) i].getToggleState()
+            && ! outputFolder.getChildFile (stemOutputName (i)).existsAsFile())
             return false;
     return true;
 }
@@ -209,25 +317,112 @@ void MIRStemSplitterAudioProcessorEditor::chooseAudio()
         [this] (const juce::FileChooser& fc)
         {
             const auto file = fc.getResult();
-            if (file.existsAsFile())
+            if (! file.existsAsFile())
+                return;
+
+            audioProcessor.stopAllPreviews();
+            selectedAudioFile = file;
+            audioProcessor.loadSourcePreview (file);
+            audioThumbnail.setSource (new juce::FileInputSource (file));
+            rangeSelected = false;
+            rangeStartSeconds = 0.0;
+            rangeEndSeconds = 0.0;
+            rangeButton.setToggleState (false, juce::dontSendNotification);
+            playSourceButton.setButtonText ("PLAY SOURCE");
+            playStemsButton.setToggleState (false, juce::dontSendNotification);
+            inputLabel.setText (file.getFileName(), juce::dontSendNotification);
+            detectedBpm = 0.0;
+            detectedKey = "Analysing...";
+            analysisLabel.setText ("ANALYSING BPM / KEY...", juce::dontSendNotification);
+
+            analysisFolder = juce::File::getSpecialLocation (juce::File::tempDirectory)
+                .getChildFile ("MIR_TrackAnalysis").getChildFile (file.getFileNameWithoutExtension());
+            analysisFolder.createDirectory();
+            outputFolder = file.getParentDirectory().getChildFile (
+                file.getFileNameWithoutExtension() + "_MIR_Stems");
+            beginTrackAnalysis();
+
+            for (int i = 0; i < 4; ++i)
             {
-                selectedAudioFile = file;
-                audioThumbnail.setSource (new juce::FileInputSource (file));
-                repaint();
-                inputLabel.setText (file.getFileName(), juce::dontSendNotification);
-                outputFolder = file.getParentDirectory().getChildFile (
-                    file.getFileNameWithoutExtension() + "_MIR_Stems");
-                statusLabel.setText ("READY TO SEPARATE  |  OUTPUT: " + outputFolder.getFullPathName(),
-                                     juce::dontSendNotification);
+                stemThumbnails[(size_t) i]->clear();
+                stemMuteButtons[(size_t) i].setToggleState (false, juce::dontSendNotification);
+                stemSoloButtons[(size_t) i].setToggleState (false, juce::dontSendNotification);
+                stemExportButtons[(size_t) i].setToggleState (true, juce::dontSendNotification);
             }
+            statusLabel.setText ("TRACK LOADED  |  ANALYSING BPM AND KEY", juce::dontSendNotification);
+            repaint();
         });
+}
+
+void MIRStemSplitterAudioProcessorEditor::beginTrackAnalysis()
+{
+    const auto worker = findWorkerExecutable();
+    if (! worker.existsAsFile())
+    {
+        analysisLabel.setText ("BPM --  |  KEY --", juce::dontSendNotification);
+        statusLabel.setText ("AI WORKER NOT FOUND FOR TRACK ANALYSIS", juce::dontSendNotification);
+        return;
+    }
+
+    juce::StringArray arguments;
+    arguments.add (worker.getFullPathName());
+    arguments.add ("--input"); arguments.add (selectedAudioFile.getFullPathName());
+    arguments.add ("--output"); arguments.add (analysisFolder.getFullPathName());
+    arguments.add ("--analyse-only");
+    analysisOutput.clear();
+    analysisPending = analysisProcess.start (arguments, juce::ChildProcess::wantStdOut
+                                                       | juce::ChildProcess::wantStdErr);
+    if (! analysisPending)
+        statusLabel.setText ("COULD NOT START BPM / KEY ANALYSIS", juce::dontSendNotification);
+    else
+        startTimer (150);
+}
+
+void MIRStemSplitterAudioProcessorEditor::finishTrackAnalysis()
+{
+    analysisPending = false;
+    const auto analysisFile = analysisFolder.getChildFile ("MIR-analysis.json");
+    if (! analysisFile.existsAsFile())
+    {
+        detectedKey = "Unknown";
+        detectedBpm = 0.0;
+        analysisLabel.setText ("BPM --  |  KEY UNKNOWN", juce::dontSendNotification);
+        statusLabel.setText ("TRACK LOADED  |  BPM / KEY ANALYSIS FAILED", juce::dontSendNotification);
+        return;
+    }
+
+    const auto parsed = juce::JSON::parse (analysisFile.loadFileAsString());
+    if (parsed.isVoid())
+    {
+        detectedKey = "Unknown";
+        detectedBpm = 0.0;
+    }
+    else
+    {
+        detectedBpm = parsed.getProperty ("bpm", 0).toString().getDoubleValue();
+        detectedKey = parsed.getProperty ("key", "Unknown").toString();
+    }
+
+    analysisLabel.setText ("BPM " + (detectedBpm > 0.0 ? juce::String ((int) std::round (detectedBpm)) : "--")
+                           + "  |  KEY " + detectedKey, juce::dontSendNotification);
+
+    const auto bpmText = detectedBpm > 0.0 ? juce::String ((int) std::round (detectedBpm)) : "Unknown";
+    const auto folderSuffix = "_" + sanitiseKeyForFilename (detectedKey) + "_" + bpmText + "BPM_MIR_Stems";
+    outputFolder = selectedAudioFile.getParentDirectory().getChildFile (
+        selectedAudioFile.getFileNameWithoutExtension() + folderSuffix);
+    outputFolder.createDirectory();
+    analysisFile.copyFileTo (outputFolder.getChildFile ("MIR-analysis.json"));
+
+    statusLabel.setText ("READY TO SEPARATE  |  " + detectedKey + "  /  "
+                         + bpmText + " BPM", juce::dontSendNotification);
 }
 
 void MIRStemSplitterAudioProcessorEditor::startSeparation()
 {
-    if (workerProcess.isRunning())
+    if (workerProcess.isRunning() || analysisPending)
     {
-        statusLabel.setText ("SEPARATION IS ALREADY RUNNING", juce::dontSendNotification);
+        statusLabel.setText ("PLEASE WAIT FOR TRACK ANALYSIS / SEPARATION TO FINISH",
+                             juce::dontSendNotification);
         return;
     }
 
@@ -245,85 +440,234 @@ void MIRStemSplitterAudioProcessorEditor::startSeparation()
         return;
     }
 
-    const auto folderResult = outputFolder.createDirectory();
-    if (folderResult.failed())
+    juce::StringArray selectedStems;
+    for (int i = 0; i < 4; ++i)
+        if (stemExportButtons[(size_t) i].getToggleState())
+            selectedStems.add (stemName (i).toLowerCase());
+    if (selectedStems.isEmpty())
     {
-        statusLabel.setText ("CANNOT CREATE OUTPUT FOLDER: " + folderResult.getErrorMessage(),
+        statusLabel.setText ("SELECT AT LEAST ONE STEM USING THE OUT BUTTONS",
                              juce::dontSendNotification);
         return;
     }
 
-    const auto quality = qualityBox.getSelectedId() == 1 ? "fast"
-                       : qualityBox.getSelectedId() == 3 ? "maximum" : "balanced";
-
+    outputFolder.createDirectory();
     juce::StringArray arguments;
     arguments.add (worker.getFullPathName());
-    arguments.add ("--input");
-    arguments.add (selectedAudioFile.getFullPathName());
-    arguments.add ("--output");
-    arguments.add (outputFolder.getFullPathName());
+    arguments.add ("--input"); arguments.add (selectedAudioFile.getFullPathName());
+    arguments.add ("--output"); arguments.add (outputFolder.getFullPathName());
     arguments.add ("--quality");
-    arguments.add (quality);
+    arguments.add (qualityBox.getSelectedId() == 1 ? "fast"
+                 : qualityBox.getSelectedId() == 3 ? "maximum" : "balanced");
+    arguments.add ("--stems"); arguments.add (selectedStems.joinIntoString (","));
+    arguments.add ("--start"); arguments.add (juce::String (rangeSelected ? rangeStartSeconds : 0.0, 3));
+    if (rangeSelected)
+    {
+        arguments.add ("--end");
+        arguments.add (juce::String (rangeEndSeconds, 3));
+    }
+    if (detectedBpm > 0.0)
+    {
+        arguments.add ("--bpm"); arguments.add (juce::String (detectedBpm, 2));
+    }
+    if (detectedKey.isNotEmpty() && detectedKey != "Analysing...")
+    {
+        arguments.add ("--key"); arguments.add (detectedKey);
+    }
 
     workerOutput.clear();
-    if (! workerProcess.start (arguments, juce::ChildProcess::wantStdOut
-                                         | juce::ChildProcess::wantStdErr))
+    separationPending = workerProcess.start (arguments, juce::ChildProcess::wantStdOut
+                                                              | juce::ChildProcess::wantStdErr);
+    if (! separationPending)
     {
         statusLabel.setText ("COULD NOT START THE MIR AI WORKER", juce::dontSendNotification);
         return;
     }
 
+    audioProcessor.stopAllPreviews();
+    playSourceButton.setButtonText ("PLAY SOURCE");
+    playStemsButton.setToggleState (false, juce::dontSendNotification);
     loadButton.setEnabled (false);
     separateButton.setEnabled (false);
-    exportButton.setEnabled (false);
-    statusLabel.setText ("PROCESSING  |  AI STEM SEPARATION STARTED — THIS MAY TAKE A WHILE",
-                         juce::dontSendNotification);
-    startTimer (500);
+    statusLabel.setText (rangeSelected
+        ? "PROCESSING SELECTED SECTION  |  AI STEM SEPARATION RUNNING"
+        : "PROCESSING FULL TRACK  |  AI STEM SEPARATION RUNNING",
+        juce::dontSendNotification);
+    startTimer (150);
+}
+
+void MIRStemSplitterAudioProcessorEditor::loadSeparatedStems()
+{
+    for (int i = 0; i < 4; ++i)
+    {
+        const auto stemFile = outputFolder.getChildFile (stemOutputName (i));
+        if (stemFile.existsAsFile() && audioProcessor.loadStemPreview (i, stemFile))
+        {
+            stemThumbnails[(size_t) i]->setSource (new juce::FileInputSource (stemFile));
+            stemMuteButtons[(size_t) i].setToggleState (false, juce::dontSendNotification);
+            stemSoloButtons[(size_t) i].setToggleState (false, juce::dontSendNotification);
+        }
+        else
+        {
+            stemThumbnails[(size_t) i]->clear();
+        }
+    }
+    repaint();
 }
 
 void MIRStemSplitterAudioProcessorEditor::timerCallback()
 {
     std::array<char, 4096> buffer {};
-    for (;;)
+    if (analysisPending)
     {
-        const auto bytes = workerProcess.readProcessOutput (buffer.data(), (int) buffer.size());
-        if (bytes <= 0)
-            break;
-        workerOutput += juce::String::fromUTF8 (buffer.data(), bytes);
-        if (workerOutput.length() > 6000)
-            workerOutput = workerOutput.substring (workerOutput.length() - 6000);
+        for (;;)
+        {
+            const auto bytes = analysisProcess.readProcessOutput (buffer.data(), (int) buffer.size());
+            if (bytes <= 0) break;
+            analysisOutput += juce::String::fromUTF8 (buffer.data(), bytes);
+        }
+        if (! analysisProcess.isRunning())
+            finishTrackAnalysis();
     }
 
-    if (workerProcess.isRunning())
-        return;
-
-    stopTimer();
-    loadButton.setEnabled (true);
-    separateButton.setEnabled (true);
-    exportButton.setEnabled (true);
-
-    if (workerProcess.getExitCode() == 0 && allStemsExist())
+    if (separationPending)
     {
-        statusLabel.setText ("SEPARATION COMPLETE  |  VOCALS / DRUMS / BASS / OTHER SAVED",
-                             juce::dontSendNotification);
+        for (;;)
+        {
+            const auto bytes = workerProcess.readProcessOutput (buffer.data(), (int) buffer.size());
+            if (bytes <= 0) break;
+            workerOutput += juce::String::fromUTF8 (buffer.data(), bytes);
+            if (workerOutput.length() > 6000)
+                workerOutput = workerOutput.substring (workerOutput.length() - 6000);
+        }
+
+        if (! workerProcess.isRunning())
+        {
+            separationPending = false;
+            loadButton.setEnabled (true);
+            separateButton.setEnabled (true);
+
+            if (workerProcess.getExitCode() == 0 && allRequestedStemsExist())
+            {
+                loadSeparatedStems();
+                statusLabel.setText ("SEPARATION COMPLETE  |  STEMS LOADED — BPM "
+                                     + juce::String ((int) std::round (detectedBpm))
+                                     + "  /  " + detectedKey, juce::dontSendNotification);
+            }
+            else
+            {
+                auto error = outputFolder.getChildFile ("MIR-separation-error.txt");
+                auto message = error.existsAsFile()
+                    ? error.loadFileAsString().substring (0, 180)
+                    : "Exit code " + juce::String ((int) workerProcess.getExitCode());
+                statusLabel.setText ("SEPARATION FAILED  |  " + message.replaceCharacters ("\r\n", "  "),
+                                     juce::dontSendNotification);
+            }
+        }
     }
-    else
-    {
-        auto error = outputFolder.getChildFile ("MIR-separation-error.txt");
-        auto message = error.existsAsFile()
-            ? error.loadFileAsString().substring (0, 180)
-            : "Exit code " + juce::String ((int) workerProcess.getExitCode());
-        statusLabel.setText ("SEPARATION FAILED  |  " + message.replaceCharacters ("\\r\\n", "  "),
-                             juce::dontSendNotification);
-    }
+
+    if (! analysisPending && ! separationPending)
+        stopTimer();
+
+    if (audioProcessor.isSourcePlaying())
+        playSourceButton.setButtonText ("PAUSE SOURCE");
+    else if (playSourceButton.getButtonText() == "PAUSE SOURCE")
+        playSourceButton.setButtonText ("PLAY SOURCE");
+
+    repaint (makeEditorLayout (getLocalBounds()).sourceWaveform);
 }
-
 
 void MIRStemSplitterAudioProcessorEditor::changeListenerCallback (juce::ChangeBroadcaster*)
 {
-    // AudioThumbnail loads and analyses the file in the background.
-    // Its listener notifies the editor when more waveform data is ready.
     repaint();
+}
+
+double MIRStemSplitterAudioProcessorEditor::sourceTimeAtX (int x) const
+{
+    const auto layout = makeEditorLayout (getLocalBounds());
+    auto sourceArea = layout.sourceWaveform.reduced (12, 7).withTrimmedLeft (82);
+    const auto length = audioThumbnail.getTotalLength();
+    if (length <= 0.0 || sourceArea.getWidth() <= 0)
+        return 0.0;
+    const auto proportion = juce::jlimit (0.0, 1.0,
+        (double) (x - sourceArea.getX()) / (double) sourceArea.getWidth());
+    return proportion * length;
+}
+
+void MIRStemSplitterAudioProcessorEditor::updateRangeFromMouse (int x)
+{
+    const auto time = sourceTimeAtX (x);
+    const auto originTime = sourceTimeAtX (rangeDragOrigin.x);
+    rangeStartSeconds = juce::jmin (originTime, time);
+    rangeEndSeconds = juce::jmax (originTime, time);
+    rangeSelected = (rangeEndSeconds - rangeStartSeconds) >= 0.5;
+    repaint();
+}
+
+void MIRStemSplitterAudioProcessorEditor::mouseDown (const juce::MouseEvent& event)
+{
+    const auto layout = makeEditorLayout (getLocalBounds());
+    if (! layout.sourceWaveform.contains (event.getPosition()))
+        return;
+
+    rangeDragOrigin = event.getPosition();
+    rangeDragActive = rangeButton.getToggleState() && event.mods.isLeftButtonDown();
+    if (rangeDragActive)
+    {
+        rangeStartSeconds = sourceTimeAtX (event.x);
+        rangeEndSeconds = rangeStartSeconds;
+        rangeSelected = false;
+    }
+    else
+    {
+        audioProcessor.setSourcePosition (sourceTimeAtX (event.x));
+    }
+}
+
+void MIRStemSplitterAudioProcessorEditor::mouseDrag (const juce::MouseEvent& event)
+{
+    if (rangeDragActive)
+    {
+        updateRangeFromMouse (event.x);
+        return;
+    }
+    const auto layout = makeEditorLayout (getLocalBounds());
+    if (layout.sourceWaveform.contains (event.getPosition()) && ! rangeButton.getToggleState())
+        audioProcessor.setSourcePosition (sourceTimeAtX (event.x));
+}
+
+void MIRStemSplitterAudioProcessorEditor::mouseUp (const juce::MouseEvent& event)
+{
+    juce::ignoreUnused (event);
+    if (rangeDragActive)
+    {
+        rangeDragActive = false;
+        if (rangeSelected)
+            statusLabel.setText ("SELECTED RANGE  |  " + juce::String (rangeStartSeconds, 2)
+                                 + "s – " + juce::String (rangeEndSeconds, 2) + "s",
+                                 juce::dontSendNotification);
+        else
+        {
+            rangeSelected = false;
+            statusLabel.setText ("RANGE TOO SHORT  |  DRAG A LONGER SECTION",
+                                 juce::dontSendNotification);
+        }
+        repaint();
+    }
+}
+
+void MIRStemSplitterAudioProcessorEditor::mouseDoubleClick (const juce::MouseEvent& event)
+{
+    const auto layout = makeEditorLayout (getLocalBounds());
+    if (layout.sourceWaveform.contains (event.getPosition()))
+    {
+        rangeSelected = false;
+        rangeStartSeconds = 0.0;
+        rangeEndSeconds = 0.0;
+        rangeButton.setToggleState (false, juce::dontSendNotification);
+        statusLabel.setText ("FULL TRACK SELECTED", juce::dontSendNotification);
+        repaint();
+    }
 }
 
 void MIRStemSplitterAudioProcessorEditor::paint (juce::Graphics& g)
@@ -331,78 +675,114 @@ void MIRStemSplitterAudioProcessorEditor::paint (juce::Graphics& g)
     g.fillAll (bg);
     const auto layout = makeEditorLayout (getLocalBounds());
 
-    // Monochrome header and centred MIR mark.
+    // The real MIR SVG remains centred in the top header, without a badge or frame.
     g.setColour (juce::Colour (0xff090909));
     g.fillRect (layout.header);
     g.setColour (border);
     g.drawHorizontalLine (layout.header.getBottom() - 1, 18.0f, (float) getWidth() - 18.0f);
-
     if (logoDrawable != nullptr)
     {
-        const auto logoArea = layout.header.reduced (layout.header.getWidth() / 2 - 76, 5);
-        logoDrawable->drawWithin (g, logoArea.toFloat(),
+        const auto logoArea = juce::Rectangle<float> ((float) getWidth() * 0.5f - 66.0f,
+                                                       (float) layout.header.getY() + 3.0f,
+                                                       132.0f, (float) layout.header.getHeight() - 6.0f);
+        logoDrawable->drawWithin (g, logoArea,
             juce::RectanglePlacement::centred | juce::RectanglePlacement::onlyReduceInSize, 1.0f);
     }
-
     g.setColour (muted);
-    g.setFont (juce::Font (11.5f, juce::Font::bold));
-    g.drawText ("MIR  /  STEM SPLITTER", 22, 8, 230, 18, juce::Justification::left);
-    g.drawText ("VST3  /  FOUR STEMS", getWidth() - 252, 8, 230, 18, juce::Justification::right);
+    g.setFont (juce::Font (10.5f, juce::Font::bold));
+    g.drawText ("MIR  /  STEM SPLITTER", 20, 7, 220, 18, juce::Justification::left);
+    g.drawText ("VST3  /  FOUR STEMS", getWidth() - 236, 7, 216, 18, juce::Justification::right);
 
-    // Imported source-track waveform sits directly below the file controls.
+    // Source waveform: the file's actual audio thumbnail, with an editable range and playhead.
     g.setColour (panel);
     g.fillRoundedRectangle (layout.sourceWaveform.toFloat(), 5.0f);
     g.setColour (border);
     g.drawRoundedRectangle (layout.sourceWaveform.toFloat(), 5.0f, 1.0f);
-    auto sourceArea = layout.sourceWaveform.reduced (12, 7);
+    auto sourceArea = layout.sourceWaveform.reduced (12, 6);
     auto sourceLabel = sourceArea.removeFromLeft (82);
     g.setColour (white);
     g.setFont (juce::Font (11.0f, juce::Font::bold));
-    g.drawText ("SOURCE", sourceLabel, juce::Justification::centredLeft);
+    g.drawText ("SOURCE", sourceLabel.removeFromTop (20), juce::Justification::centredLeft);
+    sourceLabel.removeFromTop (2);
+    g.setColour (muted);
+    g.setFont (juce::Font (10.0f));
+    g.drawText ("0:00", sourceLabel, juce::Justification::centredLeft);
 
     if (audioThumbnail.getNumChannels() > 0 && audioThumbnail.getTotalLength() > 0.0)
     {
-        g.setColour (juce::Colour (0xffeeeeee));
-        audioThumbnail.drawChannels (g, sourceArea, 0.0,
-                                     audioThumbnail.getTotalLength(), 0.9f);
+        if (rangeSelected)
+        {
+            const auto total = audioThumbnail.getTotalLength();
+            const auto x1 = sourceArea.getX() + (float) (rangeStartSeconds / total) * sourceArea.getWidth();
+            const auto x2 = sourceArea.getX() + (float) (rangeEndSeconds / total) * sourceArea.getWidth();
+            g.setColour (accent.withAlpha (0.20f));
+            g.fillRect (juce::Rectangle<float> (x1, (float) layout.sourceWaveform.getY() + 2.0f,
+                                                 juce::jmax (1.0f, x2 - x1),
+                                                 (float) layout.sourceWaveform.getHeight() - 4.0f));
+            g.setColour (accent);
+            g.drawVerticalLine ((int) x1, (float) layout.sourceWaveform.getY() + 3.0f,
+                                (float) layout.sourceWaveform.getBottom() - 3.0f);
+            g.drawVerticalLine ((int) x2, (float) layout.sourceWaveform.getY() + 3.0f,
+                                (float) layout.sourceWaveform.getBottom() - 3.0f);
+        }
+
+        g.setColour (white);
+        audioThumbnail.drawChannels (g, sourceArea, 0.0, audioThumbnail.getTotalLength(), 0.88f);
+        const auto position = audioProcessor.getSourcePosition();
+        const auto x = sourceArea.getX() + (float) (position / audioThumbnail.getTotalLength()) * sourceArea.getWidth();
+        g.setColour (accent);
+        g.drawVerticalLine ((int) x, (float) layout.sourceWaveform.getY() + 3.0f,
+                            (float) layout.sourceWaveform.getBottom() - 3.0f);
     }
     else
     {
         g.setColour (muted);
-        g.setFont (juce::Font (11.0f));
-        g.drawText ("IMPORT A TRACK TO DISPLAY ITS WAVEFORM",
+        g.setFont (juce::Font (10.5f));
+        g.drawText ("LOAD AUDIO TO DISPLAY WAVEFORM  |  CLICK TO SEEK  |  SELECT RANGE THEN DRAG",
                     sourceArea, juce::Justification::centredLeft);
     }
 
-    g.setColour (border);
-    g.drawRoundedRectangle (layout.controlsPanel.toFloat(), 8.0f, 1.1f);
+    // Controls panel is isolated below the four lanes and never overlays them.
     g.setColour (panel);
     g.fillRoundedRectangle (layout.controlsPanel.toFloat(), 8.0f);
-    // Re-draw the outline above the panel fill.
-    g.setColour (border);
-    g.drawRoundedRectangle (layout.controlsPanel.toFloat(), 8.0f, 1.1f);
-
+    g.setColour (accent);
+    g.drawRoundedRectangle (layout.controlsPanel.toFloat(), 8.0f, 1.2f);
     g.setColour (white);
     g.setFont (juce::Font (12.0f, juce::Font::bold));
-    g.drawText ("AI STEM SEPARATION",
-                layout.controlsPanel.getX() + 18, layout.controlsPanel.getY() + 8,
-                260, 18, juce::Justification::left);
+    g.drawText ("AI STEM SEPARATION", layout.controlsPanel.getX() + 18,
+                layout.controlsPanel.getY() + 7, 260, 18, juce::Justification::left);
+    g.setColour (muted);
+    g.setFont (juce::Font (10.5f));
+    g.drawText ("OUT = EXPORT   |   MUTE / SOLO = STEM AUDITION",
+                layout.controlsPanel.getX() + 18, layout.controlsPanel.getY() + 22,
+                320, 16, juce::Justification::left);
 
     const juce::String names[] { "VOCALS", "DRUMS", "BASS", "OTHER" };
     for (int i = 0; i < 4; ++i)
     {
-        auto row = layout.stemRows[(size_t) i];
+        const auto row = layout.stemRows[(size_t) i];
         g.setColour (panel);
         g.fillRoundedRectangle (row.toFloat(), 5.0f);
         g.setColour (trackColours[i]);
         g.fillRoundedRectangle (juce::Rectangle<float> ((float) row.getX(), (float) row.getY(),
                                                         4.0f, (float) row.getHeight()), 2.0f);
-        g.setFont (juce::Font (juce::jlimit (12.0f, 16.0f, row.getHeight() * 0.28f),
+        g.setFont (juce::Font (juce::jlimit (10.0f, 15.0f, row.getHeight() * 0.29f),
                                juce::Font::bold));
-        g.drawText (names[i], row.getX() + 18, row.getY(), 112, row.getHeight(),
+        g.drawText (names[i], row.getX() + 14, row.getY(), 102, row.getHeight(),
                     juce::Justification::centredLeft);
-        drawWave (g, row.toFloat().withTrimmedLeft (138).reduced (2.0f, 6.0f),
-                  trackColours[i], i + 1);
+
+        auto waveformArea = row.reduced (2, 5).withTrimmedLeft (120).withTrimmedRight (146);
+        if (stemThumbnails[(size_t) i] != nullptr
+            && stemThumbnails[(size_t) i]->getNumChannels() > 0)
+        {
+            g.setColour (trackColours[i]);
+            stemThumbnails[(size_t) i]->drawChannels (g, waveformArea,
+                0.0, stemThumbnails[(size_t) i]->getTotalLength(), 0.9f);
+        }
+        else
+        {
+            drawWave (g, waveformArea, trackColours[i], i + 1);
+        }
     }
 }
 
@@ -410,9 +790,19 @@ void MIRStemSplitterAudioProcessorEditor::resized()
 {
     const auto layout = makeEditorLayout (getLocalBounds());
     loadButton.setBounds (layout.loadButton);
+    playSourceButton.setBounds (layout.playSourceButton);
+    rangeButton.setBounds (layout.rangeButton);
     inputLabel.setBounds (layout.inputLabel);
+    analysisLabel.setBounds (layout.analysisLabel);
     qualityBox.setBounds (layout.qualityBox);
+    playStemsButton.setBounds (layout.playStemsButton);
     separateButton.setBounds (layout.separateButton);
     exportButton.setBounds (layout.exportButton);
     statusLabel.setBounds (layout.statusLabel);
+    for (int i = 0; i < 4; ++i)
+    {
+        stemExportButtons[(size_t) i].setBounds (layout.stemExportButtons[(size_t) i]);
+        stemMuteButtons[(size_t) i].setBounds (layout.stemMuteButtons[(size_t) i]);
+        stemSoloButtons[(size_t) i].setBounds (layout.stemSoloButtons[(size_t) i]);
+    }
 }
