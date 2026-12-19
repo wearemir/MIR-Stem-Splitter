@@ -99,6 +99,104 @@ def test_wav_backend() -> str:
     return backends
 
 
+def estimate_bpm_and_key(input_file: Path, temp_dir: Path) -> dict:
+    """Estimate tempo and musical key using lightweight NumPy spectral analysis."""
+    import numpy as np
+    import soundfile as sf
+    import subprocess
+
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        raise FileNotFoundError("FFmpeg is required for BPM/key analysis.")
+
+    analysis_wav = temp_dir / "mir-analysis-mono.wav"
+    subprocess.run(
+        [ffmpeg, "-y", "-v", "error", "-i", str(input_file), "-vn",
+         "-ac", "1", "-ar", "11025", "-c:a", "pcm_s16le", str(analysis_wav)],
+        check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE
+    )
+    audio, sample_rate = sf.read(str(analysis_wav), dtype="float32")
+    if audio.ndim > 1:
+        audio = np.mean(audio, axis=1)
+    if len(audio) < sample_rate * 5:
+        raise ValueError("Track is too short to estimate BPM and key reliably.")
+
+    # Tempo estimate from positive changes in short-window RMS energy.
+    hop = 256
+    usable = audio[: (len(audio) // hop) * hop]
+    blocks = usable.reshape(-1, hop)
+    energy = np.sqrt(np.mean(blocks * blocks, axis=1) + 1.0e-12)
+    onset = np.maximum(0.0, np.diff(energy))
+    onset -= np.mean(onset)
+    n = len(onset)
+    fft_size = 1 << (2 * n - 1).bit_length()
+    spectrum = np.fft.rfft(onset, n=fft_size)
+    autocorr = np.fft.irfft(spectrum * np.conjugate(spectrum), n=fft_size)[:n]
+    frames_per_second = sample_rate / hop
+    bpm_candidates = np.arange(60, 201)
+    lags = np.rint(frames_per_second * 60.0 / bpm_candidates).astype(int)
+    valid = (lags > 0) & (lags < len(autocorr))
+    scores = autocorr[lags[valid]]
+    candidate_bpms = bpm_candidates[valid]
+    bpm = int(candidate_bpms[int(np.argmax(scores))]) if len(scores) else 0
+
+    # Estimate chroma from averaged short-time spectra, then compare against
+    # standard Krumhansl-Schmuckler major/minor tonal profiles.
+    frame_size = 4096
+    frame_hop = 2048
+    sample_limit = min(len(audio), sample_rate * 180)
+    segment = audio[:sample_limit]
+    if len(segment) < frame_size:
+        raise ValueError("Not enough audio for musical-key analysis.")
+    frames = np.lib.stride_tricks.sliding_window_view(segment, frame_size)[::frame_hop]
+    window = np.hanning(frame_size).astype(np.float32)
+    magnitudes = np.abs(np.fft.rfft(frames * window[None, :], axis=1))
+    frequencies = np.fft.rfftfreq(frame_size, 1.0 / sample_rate)
+    midi = np.zeros_like(frequencies, dtype=np.int32)
+    valid_freq = frequencies > 0
+    midi[valid_freq] = np.rint(69.0 + 12.0 * np.log2(frequencies[valid_freq] / 440.0)).astype(np.int32)
+    note_valid = valid_freq & (midi >= 36) & (midi <= 96)
+    chroma = np.zeros(12, dtype=np.float64)
+    for pitch_class in range(12):
+        bins = note_valid & ((midi % 12) == pitch_class)
+        if np.any(bins):
+            chroma[pitch_class] = np.sum(magnitudes[:, bins])
+    chroma /= max(float(np.sum(chroma)), 1.0e-12)
+
+    major_profile = np.array([6.35, 2.23, 3.48, 2.33, 4.38, 4.09,
+                              2.52, 5.19, 2.39, 3.66, 2.29, 2.88])
+    minor_profile = np.array([6.33, 2.68, 3.52, 5.38, 2.60, 3.53,
+                              2.54, 4.75, 3.98, 2.69, 3.34, 3.17])
+    note_names = ["C", "C#", "D", "D#", "E", "F",
+                  "F#", "G", "G#", "A", "A#", "B"]
+    candidates = []
+    for mode, profile in (("major", major_profile), ("minor", minor_profile)):
+        template = profile - np.mean(profile)
+        for root in range(12):
+            rotated = np.roll(template, root)
+            corr = float(np.dot(chroma - np.mean(chroma), rotated)
+                         / (np.linalg.norm(chroma - np.mean(chroma))
+                            * np.linalg.norm(rotated) + 1.0e-12))
+            candidates.append((corr, note_names[root] + (" major" if mode == "major" else " minor")))
+    candidates.sort(reverse=True)
+    key = candidates[0][1] if candidates else "Unknown"
+    confidence = max(0.0, min(1.0, candidates[0][0])) if candidates else 0.0
+    return {"bpm": bpm, "key": key, "key_confidence": round(confidence, 3)}
+
+
+def analyse_to_file(input_file: Path, output_dir: Path) -> dict:
+    output_dir.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="MIR_Analyse_") as temp:
+        result = estimate_bpm_and_key(input_file, Path(temp))
+    result["input"] = str(input_file)
+    (output_dir / "MIR-analysis.json").write_text(
+        json.dumps(result, indent=2), encoding="utf-8"
+    )
+    emit(f"ANALYSIS COMPLETE: {result['bpm']} BPM | {result['key']}")
+    return result
+
+
+
 def make_demucs_args(input_file: Path, work_dir: Path, device: str, quality: str) -> list[str]:
     if quality == "fast":
         model, segment, shifts, overlap = "mdx_q", "6", "0", "0.05"
@@ -164,6 +262,13 @@ def main() -> int:
     parser.add_argument("--input", type=Path)
     parser.add_argument("--output", type=Path)
     parser.add_argument("--quality", choices=("fast", "balanced", "maximum"), default="balanced")
+    parser.add_argument("--start", type=float, default=0.0, help="Start time in seconds")
+    parser.add_argument("--end", type=float, default=None, help="End time in seconds")
+    parser.add_argument("--stems", default="vocals,drums,bass,other",
+                        help="Comma-separated stems to export")
+    parser.add_argument("--bpm", type=float, default=None)
+    parser.add_argument("--key", default=None)
+    parser.add_argument("--analyse-only", action="store_true")
     parser.add_argument("--self-test", action="store_true")
     args = parser.parse_args()
 
@@ -206,7 +311,27 @@ def main() -> int:
         audio_backends = test_wav_backend()
         emit(f"Torchaudio WAV backend verified ({audio_backends})")
 
-        for name in DISPLAY_NAMES.values():
+        if args.analyse_only:
+            analyse_to_file(input_file, output_dir)
+            return 0
+
+        selected_stems = [s.strip().lower() for s in args.stems.split(",") if s.strip()]
+        invalid_stems = [s for s in selected_stems if s not in STEMS]
+        if invalid_stems:
+            raise ValueError("Unknown stems requested: " + ", ".join(invalid_stems))
+        if not selected_stems:
+            raise ValueError("Select at least one stem to export.")
+
+        analysis = {"bpm": args.bpm, "key": args.key}
+        if analysis["bpm"] is None or not analysis["key"]:
+            emit("Analysing BPM and key before separation")
+            analysis = analyse_to_file(input_file, output_dir)
+
+        export_names = {
+            stem: f"{DISPLAY_NAMES[stem][:-4]}_{str(analysis.get('key', 'Unknown')).replace(' ', '-')}_{int(round(float(analysis.get('bpm') or 0)))}BPM.wav"
+            for stem in selected_stems
+        }
+        for name in export_names.values():
             old_file = output_dir / name
             if old_file.exists():
                 old_file.unlink()
@@ -214,24 +339,44 @@ def main() -> int:
             error_log.unlink()
 
         with tempfile.TemporaryDirectory(prefix="MIR_Demucs_") as temp:
-            work_dir = Path(temp) / "separated"
+            temp_path = Path(temp)
+            work_dir = temp_path / "separated"
             work_dir.mkdir(parents=True, exist_ok=True)
-            model, device = run_demucs(input_file, work_dir, args.quality)
+            demucs_input = input_file
 
-            track_folder = work_dir / model / input_file.stem
+            if args.start > 0.0 or args.end is not None:
+                if args.start < 0.0 or (args.end is not None and args.end <= args.start):
+                    raise ValueError("Selected range is invalid.")
+                duration_args = []
+                if args.end is not None:
+                    duration_args = ["-t", str(args.end - args.start)]
+                cropped = temp_path / (input_file.stem + "_selection.wav")
+                import subprocess
+                subprocess.run(
+                    [ffmpeg_path, "-y", "-v", "error", "-ss", str(args.start),
+                     "-i", str(input_file), *duration_args, "-vn", "-c:a", "pcm_s16le",
+                     str(cropped)],
+                    check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE
+                )
+                demucs_input = cropped
+                emit(f"Separating selected range: {args.start:.2f}s to {args.end if args.end is not None else 'end'}")
+
+            model, device = run_demucs(demucs_input, work_dir, args.quality)
+
+            track_folder = work_dir / model / demucs_input.stem
             found = {
                 wav.stem.lower(): wav
                 for wav in track_folder.glob("*.wav")
                 if wav.stem.lower() in STEMS
             }
-            missing = [stem for stem in STEMS if stem not in found]
+            missing = [stem for stem in selected_stems if stem not in found]
             if missing:
                 raise RuntimeError(
-                    "Demucs completed but did not create all four stems: " + ", ".join(missing)
+                    "Demucs completed but did not create requested stems: " + ", ".join(missing)
                 )
 
-            for stem in STEMS:
-                shutil.copy2(found[stem], output_dir / DISPLAY_NAMES[stem])
+            for stem in selected_stems:
+                shutil.copy2(found[stem], output_dir / export_names[stem])
 
         metadata = {
             "input": str(input_file),
@@ -239,12 +384,18 @@ def main() -> int:
             "device": device,
             "quality": args.quality,
             "cpu_threads": CPU_THREADS,
-            "stems": [str(output_dir / DISPLAY_NAMES[s]) for s in STEMS],
+            "bpm": analysis.get("bpm"),
+            "key": analysis.get("key"),
+            "key_confidence": analysis.get("key_confidence"),
+            "selection_start_seconds": args.start,
+            "selection_end_seconds": args.end,
+            "selected_stems": selected_stems,
+            "stems": [str(output_dir / export_names[s]) for s in selected_stems],
         }
         (output_dir / "MIR-separation.json").write_text(
             json.dumps(metadata, indent=2), encoding="utf-8"
         )
-        emit("COMPLETE: Vocals, Drums, Bass and Other WAV files saved")
+        emit("COMPLETE: " + ", ".join(selected_stems) + " stems saved")
         return 0
 
     except Exception as exc:
