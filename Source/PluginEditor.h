@@ -42,6 +42,8 @@ private:
     juce::File analysisFolder;
     juce::ChildProcess workerProcess;
     juce::ChildProcess analysisProcess;
+    bool analysisPending = false;
+    bool separationPending = false;
     juce::String workerOutput;
     juce::String analysisOutput;
     std::unique_ptr<juce::Drawable> logoDrawable;
