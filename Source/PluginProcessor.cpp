@@ -52,7 +52,6 @@ bool MIRStemSplitterAudioProcessor::loadSourcePreview (const juce::File& file)
 
 void MIRStemSplitterAudioProcessor::playSourcePreview()
 {
-    playStemPreviews();
     stemPreviewEnabled.store (false);
     for (auto& transport : stemTransports)
         transport.stop();
@@ -114,6 +113,19 @@ bool MIRStemSplitterAudioProcessor::loadStemPreview (int stemIndex, const juce::
     stemMuted[(size_t) stemIndex].store (false);
     stemSolo[(size_t) stemIndex].store (false);
     return true;
+}
+
+void MIRStemSplitterAudioProcessor::clearStemPreview (int stemIndex)
+{
+    if (! juce::isPositiveAndBelow (stemIndex, 4))
+        return;
+    auto& transport = stemTransports[(size_t) stemIndex];
+    transport.stop();
+    transport.setSource (nullptr);
+    stemReaders[(size_t) stemIndex].reset();
+    stemLoaded[(size_t) stemIndex].store (false);
+    stemMuted[(size_t) stemIndex].store (false);
+    stemSolo[(size_t) stemIndex].store (false);
 }
 
 void MIRStemSplitterAudioProcessor::playStemPreviews()
