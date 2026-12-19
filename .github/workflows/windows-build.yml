@@ -70,24 +70,52 @@ jobs:
           & "dist/MIRStemWorker/MIRStemWorker.exe" --self-test
           if ($LASTEXITCODE -ne 0) { throw "MIR AI worker self-test failed." }
 
-      - name: Run four-stem separation smoke test
+      - name: Run BPM and key analysis smoke test
+        shell: pwsh
+        run: |
+          $testInput = Join-Path $env:RUNNER_TEMP "mir-smoke.wav"
+          $analysisOutput = Join-Path $env:RUNNER_TEMP "mir-smoke-analysis"
+          python tools/create_smoke_test_wav.py $testInput --seconds 10
+          if ($LASTEXITCODE -ne 0) { throw "Could not generate the test audio." }
+
+          & "dist/MIRStemWorker/MIRStemWorker.exe" --input $testInput --output $analysisOutput --analyse-only
+          if ($LASTEXITCODE -ne 0) { throw "BPM/key analysis failed." }
+          $analysis = Get-Content (Join-Path $analysisOutput "MIR-analysis.json") | ConvertFrom-Json
+          if ([double]$analysis.bpm -le 0) { throw "BPM analysis did not return a tempo." }
+          if ([string]::IsNullOrWhiteSpace($analysis.key)) { throw "Key analysis did not return a key." }
+          Write-Host "MIR_ANALYSIS_TEST_OK: $($analysis.bpm) BPM / $($analysis.key)"
+
+      - name: Run four-stem separation and range-selection smoke tests
         shell: pwsh
         run: |
           $testInput = Join-Path $env:RUNNER_TEMP "mir-smoke.wav"
           $testOutput = Join-Path $env:RUNNER_TEMP "mir-smoke-stems"
-          python tools/create_smoke_test_wav.py $testInput --seconds 10
-          if ($LASTEXITCODE -ne 0) { throw "Could not generate the test audio." }
+          $analysisOutput = Join-Path $env:RUNNER_TEMP "mir-smoke-analysis"
+          $analysis = Get-Content (Join-Path $analysisOutput "MIR-analysis.json") | ConvertFrom-Json
 
-          & "dist/MIRStemWorker/MIRStemWorker.exe" --input $testInput --output $testOutput --quality fast
+          & "dist/MIRStemWorker/MIRStemWorker.exe" --input $testInput --output $testOutput --quality fast --bpm $analysis.bpm --key $analysis.key
           if ($LASTEXITCODE -ne 0) { throw "Demucs could not separate the smoke-test audio." }
 
-          $expected = @("Vocals.wav", "Drums.wav", "Bass.wav", "Other.wav")
-          foreach ($name in $expected) {
-            $stem = Join-Path $testOutput $name
-            if (-not (Test-Path $stem)) { throw "Missing stem: $name" }
-            if ((Get-Item $stem).Length -lt 4096) { throw "Stem is unexpectedly small: $name" }
+          foreach ($name in @("Vocals", "Drums", "Bass", "Other")) {
+            $stem = Get-ChildItem -Path $testOutput -Filter "$($name)_*.wav" | Select-Object -First 1
+            if (-not $stem) { throw "Missing output for $name." }
+            if ($stem.Length -lt 4096) { throw "$name stem is unexpectedly small." }
           }
-          Write-Host "MIR_SMOKE_TEST_OK: all four stems created."
+          $fullMetadata = Get-Content (Join-Path $testOutput "MIR-separation.json") | ConvertFrom-Json
+          if ($fullMetadata.selected_stems.Count -ne 4) { throw "Full separation metadata did not list four stems." }
+          Write-Host "MIR_SMOKE_TEST_OK: all four tagged stems created."
+
+          $rangeOutput = Join-Path $env:RUNNER_TEMP "mir-range-stems"
+          & "dist/MIRStemWorker/MIRStemWorker.exe" --input $testInput --output $rangeOutput --quality fast --start 2 --end 8 --stems vocals,bass --bpm $analysis.bpm --key $analysis.key
+          if ($LASTEXITCODE -ne 0) { throw "Selected-range separation failed." }
+          foreach ($name in @("Vocals", "Bass")) {
+            if (-not (Get-ChildItem -Path $rangeOutput -Filter "$($name)_*.wav")) { throw "Missing selected range stem: $name." }
+          }
+          if (Get-ChildItem -Path $rangeOutput -Filter "Drums_*.wav") { throw "Unselected Drums stem was exported." }
+          if (Get-ChildItem -Path $rangeOutput -Filter "Other_*.wav") { throw "Unselected Other stem was exported." }
+          $rangeMetadata = Get-Content (Join-Path $rangeOutput "MIR-separation.json") | ConvertFrom-Json
+          if ($rangeMetadata.selection_start_seconds -ne 2 -or $rangeMetadata.selection_end_seconds -ne 8) { throw "Range metadata is incorrect." }
+          Write-Host "MIR_RANGE_TEST_OK: selected range and selected stem exports."
 
       - name: Configure JUCE project
         shell: pwsh
