@@ -12,6 +12,17 @@ MIRStemSplitterAudioProcessor::MIRStemSplitterAudioProcessor()
     for (auto& value : stemLoaded) value.store (false);
 }
 
+MIRStemSplitterAudioProcessor::~MIRStemSplitterAudioProcessor()
+{
+    stopAllPreviews();
+    sourceTransport.setSource (nullptr);
+    for (auto& transport : stemTransports)
+        transport.setSource (nullptr);
+    sourceReader.reset();
+    for (auto& reader : stemReaders)
+        reader.reset();
+}
+
 void MIRStemSplitterAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 {
     previewScratch.setSize (2, juce::jmax (1, samplesPerBlock), false, true, true);
@@ -55,6 +66,9 @@ void MIRStemSplitterAudioProcessor::playSourcePreview()
     stemPreviewEnabled.store (false);
     for (auto& transport : stemTransports)
         transport.stop();
+    if (sourceTransport.getLengthInSeconds() > 0.0
+        && sourceTransport.getCurrentPosition() >= sourceTransport.getLengthInSeconds() - 0.05)
+        sourceTransport.setPosition (0.0);
     sourcePreviewEnabled.store (true);
     sourceTransport.start();
 }
@@ -164,7 +178,16 @@ void MIRStemSplitterAudioProcessor::processBlock (juce::AudioBuffer<float>& buff
     midi.clear();
 
     const int channels = juce::jmin (buffer.getNumChannels(), previewScratch.getNumChannels());
-    const int samples = buffer.getNumSamples();
+    const int samples = juce::jmin (buffer.getNumSamples(), previewScratch.getNumSamples());
+    const bool previewActive = sourcePreviewEnabled.load() || stemPreviewEnabled.load();
+
+    // When the plugin is auditioning a preview, replace the host input rather
+    // than layering the preview on top of whatever happens to be on the mixer.
+    if (previewActive)
+        buffer.clear();
+
+    if (samples <= 0)
+        return;
 
     if (sourcePreviewEnabled.load() && sourceTransport.isPlaying())
     {
