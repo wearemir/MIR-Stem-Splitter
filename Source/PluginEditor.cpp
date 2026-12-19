@@ -390,8 +390,7 @@ void MIRStemSplitterAudioProcessorEditor::beginTrackAnalysis()
     arguments.add ("--output"); arguments.add (analysisFolder.getFullPathName());
     arguments.add ("--analyse-only");
     analysisOutput.clear();
-    analysisPending = analysisProcess.start (arguments, juce::ChildProcess::wantStdOut
-                                                       | juce::ChildProcess::wantStdErr);
+    analysisPending = analysisProcess.start (arguments);
     if (! analysisPending)
         statusLabel.setText ("COULD NOT START BPM / KEY ANALYSIS", juce::dontSendNotification);
     else
@@ -495,9 +494,11 @@ void MIRStemSplitterAudioProcessorEditor::startSeparation()
         arguments.add ("--key"); arguments.add (detectedKey);
     }
 
+    const auto workerLog = outputFolder.getChildFile ("MIR-worker.log");
+    arguments.add ("--log-file");
+    arguments.add (workerLog.getFullPathName());
     workerOutput.clear();
-    separationPending = workerProcess.start (arguments, juce::ChildProcess::wantStdOut
-                                                              | juce::ChildProcess::wantStdErr);
+    separationPending = workerProcess.start (arguments);
     if (! separationPending)
     {
         statusLabel.setText ("COULD NOT START THE MIR AI WORKER", juce::dontSendNotification);
@@ -547,30 +548,11 @@ void MIRStemSplitterAudioProcessorEditor::loadSeparatedStems()
 
 void MIRStemSplitterAudioProcessorEditor::timerCallback()
 {
-    std::array<char, 4096> buffer {};
-    if (analysisPending)
-    {
-        for (;;)
-        {
-            const auto bytes = analysisProcess.readProcessOutput (buffer.data(), (int) buffer.size());
-            if (bytes <= 0) break;
-            analysisOutput += juce::String::fromUTF8 (buffer.data(), bytes);
-        }
-        if (! analysisProcess.isRunning())
-            finishTrackAnalysis();
-    }
+    if (analysisPending && ! analysisProcess.isRunning())
+        finishTrackAnalysis();
 
     if (separationPending)
     {
-        for (;;)
-        {
-            const auto bytes = workerProcess.readProcessOutput (buffer.data(), (int) buffer.size());
-            if (bytes <= 0) break;
-            workerOutput += juce::String::fromUTF8 (buffer.data(), bytes);
-            if (workerOutput.length() > 6000)
-                workerOutput = workerOutput.substring (workerOutput.length() - 6000);
-        }
-
         if (! workerProcess.isRunning())
         {
             separationPending = false;
@@ -587,9 +569,13 @@ void MIRStemSplitterAudioProcessorEditor::timerCallback()
             else
             {
                 auto error = outputFolder.getChildFile ("MIR-separation-error.txt");
+                auto log = outputFolder.getChildFile ("MIR-worker.log");
                 auto message = error.existsAsFile()
                     ? error.loadFileAsString().substring (0, 180)
-                    : "Exit code " + juce::String ((int) workerProcess.getExitCode());
+                    : log.existsAsFile()
+                        ? log.loadFileAsString().trim().substring (juce::jmax (0, log.loadFileAsString().length() - 180))
+                        : "Worker stopped unexpectedly. Exit code "
+                            + juce::String ((int) workerProcess.getExitCode());
                 statusLabel.setText ("SEPARATION FAILED  |  " + message.replaceCharacters ("\r\n", "  "),
                                      juce::dontSendNotification);
             }
