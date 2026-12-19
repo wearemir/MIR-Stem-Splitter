@@ -24,6 +24,7 @@ public:
     bool isSourcePlaying() const;
 
     bool loadStemPreview (int stemIndex, const juce::File& file);
+    void clearStemPreview (int stemIndex);
     void playStemPreviews();
     void setStemMuted (int stemIndex, bool shouldMute);
     void setStemSolo (int stemIndex, bool shouldSolo);
