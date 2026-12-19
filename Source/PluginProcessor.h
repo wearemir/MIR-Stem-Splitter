@@ -1,5 +1,8 @@
 #pragma once
 #include <JuceHeader.h>
+#include <array>
+#include <atomic>
+#include "PluginProcessor.h"
 
 class MIRStemSplitterAudioProcessor final : public juce::AudioProcessor
 {
@@ -11,6 +14,21 @@ public:
     void releaseResources() override;
     bool isBusesLayoutSupported (const BusesLayout& layouts) const override;
     void processBlock (juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
+
+    bool loadSourcePreview (const juce::File& file);
+    void playSourcePreview();
+    void pauseSourcePreview();
+    void stopAllPreviews();
+    void setSourcePosition (double seconds);
+    double getSourcePosition() const;
+    double getSourceLength() const;
+    bool isSourcePlaying() const;
+
+    bool loadStemPreview (int stemIndex, const juce::File& file);
+    void playStemPreviews();
+    void setStemMuted (int stemIndex, bool shouldMute);
+    void setStemSolo (int stemIndex, bool shouldSolo);
+    bool isStemLoaded (int stemIndex) const;
 
     juce::AudioProcessorEditor* createEditor() override;
     bool hasEditor() const override { return true; }
@@ -28,5 +46,17 @@ public:
     void setStateInformation (const void*, int) override;
 
 private:
+    juce::AudioFormatManager audioFormatManager;
+    juce::AudioTransportSource sourceTransport;
+    std::unique_ptr<juce::AudioFormatReaderSource> sourceReader;
+    std::array<juce::AudioTransportSource, 4> stemTransports;
+    std::array<std::unique_ptr<juce::AudioFormatReaderSource>, 4> stemReaders;
+    std::array<std::atomic<bool>, 4> stemMuted {};
+    std::array<std::atomic<bool>, 4> stemSolo {};
+    std::array<std::atomic<bool>, 4> stemLoaded {};
+    std::atomic<bool> sourcePreviewEnabled { false };
+    std::atomic<bool> stemPreviewEnabled { false };
+    juce::AudioBuffer<float> previewScratch;
+
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MIRStemSplitterAudioProcessor)
 };
