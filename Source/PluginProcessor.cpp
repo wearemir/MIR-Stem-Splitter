@@ -6,10 +6,26 @@ MIRStemSplitterAudioProcessor::MIRStemSplitterAudioProcessor()
         .withInput  ("Input",  juce::AudioChannelSet::stereo(), true)
         .withOutput ("Output", juce::AudioChannelSet::stereo(), true))
 {
+    audioFormatManager.registerBasicFormats();
+    for (auto& value : stemMuted) value.store (false);
+    for (auto& value : stemSolo) value.store (false);
+    for (auto& value : stemLoaded) value.store (false);
 }
 
-void MIRStemSplitterAudioProcessor::prepareToPlay (double, int) {}
-void MIRStemSplitterAudioProcessor::releaseResources() {}
+void MIRStemSplitterAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
+{
+    previewScratch.setSize (2, juce::jmax (1, samplesPerBlock), false, true, true);
+    sourceTransport.prepareToPlay (samplesPerBlock, sampleRate);
+    for (auto& transport : stemTransports)
+        transport.prepareToPlay (samplesPerBlock, sampleRate);
+}
+
+void MIRStemSplitterAudioProcessor::releaseResources()
+{
+    sourceTransport.releaseResources();
+    for (auto& transport : stemTransports)
+        transport.releaseResources();
+}
 
 bool MIRStemSplitterAudioProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
 {
@@ -19,14 +35,153 @@ bool MIRStemSplitterAudioProcessor::isBusesLayoutSupported (const BusesLayout& l
                               || mainIn == juce::AudioChannelSet::stereo());
 }
 
+bool MIRStemSplitterAudioProcessor::loadSourcePreview (const juce::File& file)
+{
+    auto* reader = audioFormatManager.createReaderFor (file);
+    if (reader == nullptr)
+        return false;
+
+    pauseSourcePreview();
+    sourceTransport.setSource (nullptr);
+    sourceReader.reset();
+    sourceReader = std::make_unique<juce::AudioFormatReaderSource> (reader, true);
+    sourceTransport.setSource (sourceReader.get(), 32768, nullptr, reader->sampleRate);
+    sourceTransport.setPosition (0.0);
+    return true;
+}
+
+void MIRStemSplitterAudioProcessor::playSourcePreview()
+{
+    playStemPreviews();
+    stemPreviewEnabled.store (false);
+    for (auto& transport : stemTransports)
+        transport.stop();
+    sourcePreviewEnabled.store (true);
+    sourceTransport.start();
+}
+
+void MIRStemSplitterAudioProcessor::pauseSourcePreview()
+{
+    sourceTransport.stop();
+    sourcePreviewEnabled.store (false);
+}
+
+void MIRStemSplitterAudioProcessor::stopAllPreviews()
+{
+    pauseSourcePreview();
+    stemPreviewEnabled.store (false);
+    for (auto& transport : stemTransports)
+        transport.stop();
+}
+
+void MIRStemSplitterAudioProcessor::setSourcePosition (double seconds)
+{
+    sourceTransport.setPosition (juce::jmax (0.0, seconds));
+}
+
+double MIRStemSplitterAudioProcessor::getSourcePosition() const
+{
+    return sourceTransport.getCurrentPosition();
+}
+
+double MIRStemSplitterAudioProcessor::getSourceLength() const
+{
+    return sourceTransport.getLengthInSeconds();
+}
+
+bool MIRStemSplitterAudioProcessor::isSourcePlaying() const
+{
+    return sourceTransport.isPlaying();
+}
+
+bool MIRStemSplitterAudioProcessor::loadStemPreview (int stemIndex, const juce::File& file)
+{
+    if (! juce::isPositiveAndBelow (stemIndex, 4))
+        return false;
+    auto* reader = audioFormatManager.createReaderFor (file);
+    if (reader == nullptr)
+        return false;
+
+    auto& transport = stemTransports[(size_t) stemIndex];
+    transport.stop();
+    transport.setSource (nullptr);
+    stemReaders[(size_t) stemIndex].reset();
+    stemReaders[(size_t) stemIndex] =
+        std::make_unique<juce::AudioFormatReaderSource> (reader, true);
+    transport.setSource (stemReaders[(size_t) stemIndex].get(), 32768, nullptr, reader->sampleRate);
+    transport.setPosition (0.0);
+    stemLoaded[(size_t) stemIndex].store (true);
+    stemMuted[(size_t) stemIndex].store (false);
+    stemSolo[(size_t) stemIndex].store (false);
+    return true;
+}
+
+void MIRStemSplitterAudioProcessor::playStemPreviews()
+{
+    pauseSourcePreview();
+    sourceTransport.stop();
+    for (auto& transport : stemTransports)
+        transport.setPosition (0.0);
+    stemPreviewEnabled.store (true);
+    for (auto& transport : stemTransports)
+        transport.start();
+}
+
+void MIRStemSplitterAudioProcessor::setStemMuted (int stemIndex, bool shouldMute)
+{
+    if (juce::isPositiveAndBelow (stemIndex, 4))
+        stemMuted[(size_t) stemIndex].store (shouldMute);
+}
+
+void MIRStemSplitterAudioProcessor::setStemSolo (int stemIndex, bool shouldSolo)
+{
+    if (juce::isPositiveAndBelow (stemIndex, 4))
+        stemSolo[(size_t) stemIndex].store (shouldSolo);
+}
+
+bool MIRStemSplitterAudioProcessor::isStemLoaded (int stemIndex) const
+{
+    return juce::isPositiveAndBelow (stemIndex, 4)
+        && stemLoaded[(size_t) stemIndex].load();
+}
+
 void MIRStemSplitterAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer,
                                                    juce::MidiBuffer& midi)
 {
     juce::ScopedNoDenormals noDenormals;
     midi.clear();
-    // Initial VST3 shell: transparent pass-through until the separation engine is integrated.
-    // The plugin is intentionally non-destructive in this development build.
-    juce::ignoreUnused (buffer);
+
+    const int channels = juce::jmin (buffer.getNumChannels(), previewScratch.getNumChannels());
+    const int samples = buffer.getNumSamples();
+
+    if (sourcePreviewEnabled.load() && sourceTransport.isPlaying())
+    {
+        previewScratch.clear (0, samples);
+        sourceTransport.getNextAudioBlock ({ &previewScratch, 0, samples });
+        for (int ch = 0; ch < channels; ++ch)
+            buffer.addFrom (ch, 0, previewScratch, ch, 0, samples);
+    }
+
+    if (stemPreviewEnabled.load())
+    {
+        bool anySolo = false;
+        for (int i = 0; i < 4; ++i)
+            anySolo = anySolo || (stemLoaded[(size_t) i].load() && stemSolo[(size_t) i].load());
+
+        for (int i = 0; i < 4; ++i)
+        {
+            const bool loaded = stemLoaded[(size_t) i].load();
+            const bool solo = stemSolo[(size_t) i].load();
+            const bool muted = stemMuted[(size_t) i].load();
+            if (! loaded || muted || (anySolo && ! solo))
+                continue;
+
+            previewScratch.clear (0, samples);
+            stemTransports[(size_t) i].getNextAudioBlock ({ &previewScratch, 0, samples });
+            for (int ch = 0; ch < channels; ++ch)
+                buffer.addFrom (ch, 0, previewScratch, ch, 0, samples);
+        }
+    }
 }
 
 juce::AudioProcessorEditor* MIRStemSplitterAudioProcessor::createEditor()
