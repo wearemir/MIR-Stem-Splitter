@@ -155,6 +155,16 @@ void MIRStemSplitterAudioProcessor::playStemPreviews()
         transport.start();
 }
 
+bool MIRStemSplitterAudioProcessor::isStemPreviewPlaying() const
+{
+    if (! stemPreviewEnabled.load())
+        return false;
+    for (int i = 0; i < 4; ++i)
+        if (stemLoaded[(size_t) i].load() && stemTransports[(size_t) i].isPlaying())
+            return true;
+    return false;
+}
+
 void MIRStemSplitterAudioProcessor::setStemMuted (int stemIndex, bool shouldMute)
 {
     if (juce::isPositiveAndBelow (stemIndex, 4))
@@ -181,7 +191,23 @@ void MIRStemSplitterAudioProcessor::processBlock (juce::AudioBuffer<float>& buff
 
     const int channels = juce::jmin (buffer.getNumChannels(), previewScratch.getNumChannels());
     const int samples = juce::jmin (buffer.getNumSamples(), previewScratch.getNumSamples());
-    const bool previewActive = sourcePreviewEnabled.load() || stemPreviewEnabled.load();
+
+    const bool sourceRequested = sourcePreviewEnabled.load();
+    const bool sourcePlaying = sourceRequested && sourceTransport.isPlaying();
+    if (sourceRequested && ! sourcePlaying)
+        sourcePreviewEnabled.store (false);
+
+    bool stemsPlaying = false;
+    if (stemPreviewEnabled.load())
+    {
+        for (int i = 0; i < 4; ++i)
+            stemsPlaying = stemsPlaying
+                || (stemLoaded[(size_t) i].load() && stemTransports[(size_t) i].isPlaying());
+        if (! stemsPlaying)
+            stemPreviewEnabled.store (false);
+    }
+
+    const bool previewActive = sourcePlaying || stemsPlaying;
 
     // When the plugin is auditioning a preview, replace the host input rather
     // than layering the preview on top of whatever happens to be on the mixer.
@@ -191,7 +217,7 @@ void MIRStemSplitterAudioProcessor::processBlock (juce::AudioBuffer<float>& buff
     if (samples <= 0)
         return;
 
-    if (sourcePreviewEnabled.load() && sourceTransport.isPlaying())
+    if (sourcePlaying)
     {
         previewScratch.clear (0, samples);
         sourceTransport.getNextAudioBlock ({ &previewScratch, 0, samples });
