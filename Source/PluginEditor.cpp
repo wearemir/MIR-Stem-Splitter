@@ -150,6 +150,8 @@ MIRStemSplitterAudioProcessorEditor::MIRStemSplitterAudioProcessorEditor
         addAndMakeVisible (stemExportButtons[(size_t) i]);
         addAndMakeVisible (stemMuteButtons[(size_t) i]);
         addAndMakeVisible (stemSoloButtons[(size_t) i]);
+        stemMuteButtons[(size_t) i].setEnabled (false);
+        stemSoloButtons[(size_t) i].setEnabled (false);
 
         stemMuteButtons[(size_t) i].onClick = [this, i]
         {
@@ -181,6 +183,7 @@ MIRStemSplitterAudioProcessorEditor::MIRStemSplitterAudioProcessorEditor
 
     rangeButton.setClickingTogglesState (true);
     playStemsButton.setClickingTogglesState (true);
+    playStemsButton.setEnabled (false);
 
     addAndMakeVisible (loadButton);
     addAndMakeVisible (playSourceButton);
@@ -225,6 +228,7 @@ MIRStemSplitterAudioProcessorEditor::MIRStemSplitterAudioProcessorEditor
             playStemsButton.setToggleState (false, juce::dontSendNotification);
             audioProcessor.playSourcePreview();
             playSourceButton.setButtonText ("PAUSE SOURCE");
+            startTimer (100);
         }
     };
     rangeButton.onClick = [this]
@@ -345,6 +349,8 @@ void MIRStemSplitterAudioProcessorEditor::chooseAudio()
             {
                 audioProcessor.clearStemPreview (i);
                 stemThumbnails[(size_t) i]->clear();
+                stemMuteButtons[(size_t) i].setEnabled (false);
+                stemSoloButtons[(size_t) i].setEnabled (false);
                 stemMuteButtons[(size_t) i].setToggleState (false, juce::dontSendNotification);
                 stemSoloButtons[(size_t) i].setToggleState (false, juce::dontSendNotification);
                 stemExportButtons[(size_t) i].setToggleState (true, juce::dontSendNotification);
@@ -498,6 +504,7 @@ void MIRStemSplitterAudioProcessorEditor::startSeparation()
 
 void MIRStemSplitterAudioProcessorEditor::loadSeparatedStems()
 {
+    bool anyLoaded = false;
     for (int i = 0; i < 4; ++i)
         audioProcessor.clearStemPreview (i);
 
@@ -509,12 +516,18 @@ void MIRStemSplitterAudioProcessorEditor::loadSeparatedStems()
             stemThumbnails[(size_t) i]->setSource (new juce::FileInputSource (stemFile));
             stemMuteButtons[(size_t) i].setToggleState (false, juce::dontSendNotification);
             stemSoloButtons[(size_t) i].setToggleState (false, juce::dontSendNotification);
+            stemMuteButtons[(size_t) i].setEnabled (true);
+            stemSoloButtons[(size_t) i].setEnabled (true);
+            anyLoaded = true;
         }
         else
         {
             stemThumbnails[(size_t) i]->clear();
+            stemMuteButtons[(size_t) i].setEnabled (false);
+            stemSoloButtons[(size_t) i].setEnabled (false);
         }
     }
+    playStemsButton.setEnabled (anyLoaded);
     repaint();
 }
 
@@ -569,7 +582,7 @@ void MIRStemSplitterAudioProcessorEditor::timerCallback()
         }
     }
 
-    if (! analysisPending && ! separationPending)
+    if (! analysisPending && ! separationPending && ! audioProcessor.isSourcePlaying())
         stopTimer();
 
     if (audioProcessor.isSourcePlaying())
@@ -774,7 +787,7 @@ void MIRStemSplitterAudioProcessorEditor::paint (juce::Graphics& g)
         g.drawText (names[i], row.getX() + 14, row.getY(), 102, row.getHeight(),
                     juce::Justification::centredLeft);
 
-        auto waveformArea = row.reduced (2, 5).withTrimmedLeft (120).withTrimmedRight (146);
+        auto waveformArea = row.reduced (2, 5).withTrimmedLeft (120).withTrimmedRight (146).toFloat();
         if (stemThumbnails[(size_t) i] != nullptr
             && stemThumbnails[(size_t) i]->getNumChannels() > 0)
         {
