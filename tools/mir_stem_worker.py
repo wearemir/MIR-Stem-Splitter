@@ -306,8 +306,19 @@ def main() -> int:
     parser.add_argument("--bpm", type=float, default=None)
     parser.add_argument("--key", default=None)
     parser.add_argument("--analyse-only", action="store_true")
+    parser.add_argument("--log-file", type=Path, default=None,
+                        help="Write worker diagnostics to this file instead of stdout")
     parser.add_argument("--self-test", action="store_true")
     args = parser.parse_args()
+
+    # Keep diagnostic output out of FL Studio's process pipes. The host polls
+    # the child process handle and reads this log only after the worker exits.
+    if args.log_file is not None:
+        args.log_file = args.log_file.expanduser().resolve()
+        args.log_file.parent.mkdir(parents=True, exist_ok=True)
+        _mir_log = args.log_file.open("w", encoding="utf-8", buffering=1)
+        sys.stdout = _mir_log
+        sys.stderr = _mir_log
 
     if args.self_test:
         ffmpeg_path, ffprobe_path = configure_ffmpeg()
