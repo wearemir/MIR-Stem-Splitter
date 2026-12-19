@@ -81,7 +81,9 @@ jobs:
           & "dist/MIRStemWorker/MIRStemWorker.exe" --input $testInput --output $analysisOutput --analyse-only
           if ($LASTEXITCODE -ne 0) { throw "BPM/key analysis failed." }
           $analysis = Get-Content (Join-Path $analysisOutput "MIR-analysis.json") | ConvertFrom-Json
-          if ([double]$analysis.bpm -le 0) { throw "BPM analysis did not return a tempo." }
+          if ([double]$analysis.bpm -lt 110 -or [double]$analysis.bpm -gt 130) {
+            throw "Expected the 120 BPM smoke fixture to analyse near 120 BPM, got $($analysis.bpm)."
+          }
           if ([string]::IsNullOrWhiteSpace($analysis.key)) { throw "Key analysis did not return a key." }
           Write-Host "MIR_ANALYSIS_TEST_OK: $($analysis.bpm) BPM / $($analysis.key)"
 
