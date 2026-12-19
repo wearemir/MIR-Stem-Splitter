@@ -145,6 +145,13 @@ def estimate_bpm_and_key(input_file: Path, temp_dir: Path) -> dict:
     scores = autocorr[lags[valid]]
     candidate_bpms = bpm_candidates[valid]
     bpm = int(candidate_bpms[int(np.argmax(scores))]) if len(scores) else 0
+    # Dance music often has a half-time kick interpretation in onset
+    # autocorrelation. Prefer the corresponding double-time grid for tracks
+    # below 90 BPM, while keeping the estimate within a practical 60-200 BPM range.
+    tempo_interpretation = "single-time"
+    if 0 < bpm < 90 and bpm * 2 <= 200:
+        bpm *= 2
+        tempo_interpretation = "double-time"
 
     # Estimate chroma from averaged short-time spectra, then compare against
     # standard Krumhansl-Schmuckler major/minor tonal profiles.
@@ -187,7 +194,8 @@ def estimate_bpm_and_key(input_file: Path, temp_dir: Path) -> dict:
     candidates.sort(reverse=True)
     key = candidates[0][1] if candidates else "Unknown"
     confidence = max(0.0, min(1.0, candidates[0][0])) if candidates else 0.0
-    return {"bpm": bpm, "key": key, "key_confidence": round(confidence, 3)}
+    return {"bpm": bpm, "tempo_interpretation": tempo_interpretation,
+            "key": key, "key_confidence": round(confidence, 3)}
 
 
 def analyse_to_file(input_file: Path, output_dir: Path) -> dict:
