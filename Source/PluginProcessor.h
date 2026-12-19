@@ -2,7 +2,6 @@
 #include <JuceHeader.h>
 #include <array>
 #include <atomic>
-#include "PluginProcessor.h"
 
 class MIRStemSplitterAudioProcessor final : public juce::AudioProcessor
 {
