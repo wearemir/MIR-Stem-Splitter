@@ -66,7 +66,7 @@ def choose_resource_quality(requested_quality: str,
     if low_total_ram or low_available_ram:
         if effective == "maximum":
             effective = "balanced"
-        if low_total_ram or low_available_ram < 3.5:
+        if low_total_ram or (0.0 < available_ram_gb < 2.5):
             effective = "fast"
     return effective
 
@@ -282,7 +282,7 @@ def make_demucs_args(input_file: Path, work_dir: Path, device: str, quality: str
     ]
 
 
-def run_demucs(input_file: Path, work_dir: Path, quality: str) -> tuple[str, str]:
+def run_demucs(input_file: Path, work_dir: Path, quality: str) -> tuple[str, str, str]:
     set_worker_priority()
     import torch
     import demucs.separate
@@ -477,6 +477,7 @@ def main() -> int:
                 demucs_input = cropped
                 emit(f"Separating selected range: {args.start:.2f}s to {args.end if args.end is not None else 'end'}")
 
+            total_ram_gb, available_ram_gb = get_memory_info_gb()
             model, device, effective_quality = run_demucs(demucs_input, work_dir, args.quality)
 
             track_folder = work_dir / model / demucs_input.stem
