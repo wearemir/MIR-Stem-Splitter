@@ -243,6 +243,7 @@ MIRStemSplitterAudioProcessorEditor::MIRStemSplitterAudioProcessorEditor
         {
             playSourceButton.setButtonText ("PLAY SOURCE");
             audioProcessor.playStemPreviews();
+            startTimer (100);
         }
         else
         {
@@ -582,13 +583,17 @@ void MIRStemSplitterAudioProcessorEditor::timerCallback()
         }
     }
 
-    if (! analysisPending && ! separationPending && ! audioProcessor.isSourcePlaying())
+    if (! analysisPending && ! separationPending
+        && ! audioProcessor.isSourcePlaying() && ! audioProcessor.isStemPreviewPlaying())
         stopTimer();
 
     if (audioProcessor.isSourcePlaying())
         playSourceButton.setButtonText ("PAUSE SOURCE");
     else if (playSourceButton.getButtonText() == "PAUSE SOURCE")
         playSourceButton.setButtonText ("PLAY SOURCE");
+
+    if (playStemsButton.getToggleState() && ! audioProcessor.isStemPreviewPlaying())
+        playStemsButton.setToggleState (false, juce::dontSendNotification);
 
     repaint (makeEditorLayout (getLocalBounds()).sourceWaveform);
 }
