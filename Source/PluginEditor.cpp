@@ -389,6 +389,9 @@ void MIRStemSplitterAudioProcessorEditor::beginTrackAnalysis()
     arguments.add ("--input"); arguments.add (selectedAudioFile.getFullPathName());
     arguments.add ("--output"); arguments.add (analysisFolder.getFullPathName());
     arguments.add ("--analyse-only");
+    const analysisLog = analysisFolder.getChildFile ("MIR-analysis.log");
+    arguments.add ("--log-file");
+    arguments.add (analysisLog.getFullPathName());
     analysisOutput.clear();
     analysisPending = analysisProcess.start (arguments);
     if (! analysisPending)
@@ -406,7 +409,13 @@ void MIRStemSplitterAudioProcessorEditor::finishTrackAnalysis()
         detectedKey = "Unknown";
         detectedBpm = 0.0;
         analysisLabel.setText ("BPM --  |  KEY UNKNOWN", juce::dontSendNotification);
-        statusLabel.setText ("TRACK LOADED  |  BPM / KEY ANALYSIS FAILED", juce::dontSendNotification);
+        auto log = analysisFolder.getChildFile ("MIR-analysis.log");
+        const auto detail = log.existsAsFile()
+            ? log.loadFileAsString().trim().substring (
+                juce::jmax (0, (int) log.loadFileAsString().length() - 120))
+            : juce::String ("No analysis log was produced.");
+        statusLabel.setText ("TRACK LOADED  |  ANALYSIS FAILED: " + detail.replaceCharacters ("\r\n", " "),
+                             juce::dontSendNotification);
         return;
     }
 
