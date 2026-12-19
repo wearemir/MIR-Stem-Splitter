@@ -233,9 +233,19 @@ MIRStemSplitterAudioProcessorEditor::MIRStemSplitterAudioProcessorEditor
     };
     rangeButton.onClick = [this]
     {
-        statusLabel.setText (rangeButton.getToggleState()
-            ? "RANGE MODE  |  DRAG ACROSS THE SOURCE WAVEFORM"
-            : "FULL TRACK SELECTED", juce::dontSendNotification);
+        if (rangeButton.getToggleState())
+        {
+            statusLabel.setText ("RANGE MODE  |  DRAG ACROSS THE SOURCE WAVEFORM",
+                                 juce::dontSendNotification);
+        }
+        else
+        {
+            rangeSelected = false;
+            rangeStartSeconds = 0.0;
+            rangeEndSeconds = 0.0;
+            statusLabel.setText ("FULL TRACK SELECTED", juce::dontSendNotification);
+            repaint();
+        }
     };
     playStemsButton.onClick = [this]
     {
@@ -324,6 +334,9 @@ void MIRStemSplitterAudioProcessorEditor::chooseAudio()
             if (! file.existsAsFile())
                 return;
 
+            if (analysisProcess.isRunning())
+                analysisProcess.kill();
+            analysisPending = false;
             audioProcessor.stopAllPreviews();
             selectedAudioFile = file;
             audioProcessor.loadSourcePreview (file);
