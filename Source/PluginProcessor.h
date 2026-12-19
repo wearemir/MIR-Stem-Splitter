@@ -7,7 +7,7 @@ class MIRStemSplitterAudioProcessor final : public juce::AudioProcessor
 {
 public:
     MIRStemSplitterAudioProcessor();
-    ~MIRStemSplitterAudioProcessor() override = default;
+    ~MIRStemSplitterAudioProcessor() override;
 
     void prepareToPlay (double sampleRate, int samplesPerBlock) override;
     void releaseResources() override;
@@ -47,10 +47,11 @@ public:
 
 private:
     juce::AudioFormatManager audioFormatManager;
-    juce::AudioTransportSource sourceTransport;
+    // Reader sources must outlive the transports that reference them.
     std::unique_ptr<juce::AudioFormatReaderSource> sourceReader;
-    std::array<juce::AudioTransportSource, 4> stemTransports;
     std::array<std::unique_ptr<juce::AudioFormatReaderSource>, 4> stemReaders;
+    juce::AudioTransportSource sourceTransport;
+    std::array<juce::AudioTransportSource, 4> stemTransports;
     std::array<std::atomic<bool>, 4> stemMuted {};
     std::array<std::atomic<bool>, 4> stemSolo {};
     std::array<std::atomic<bool>, 4> stemLoaded {};
