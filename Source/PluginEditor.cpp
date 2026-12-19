@@ -517,8 +517,29 @@ void MIRStemSplitterAudioProcessorEditor::startSeparation()
     audioProcessor.stopAllPreviews();
     playSourceButton.setButtonText ("PLAY SOURCE");
     playStemsButton.setToggleState (false, juce::dontSendNotification);
+
+    // Release old preview readers before the worker replaces WAV files. On
+    // Windows an open reader can prevent the worker from replacing its output.
+    for (int i = 0; i < 4; ++i)
+    {
+        audioProcessor.clearStemPreview (i);
+        if (stemThumbnails[(size_t) i] != nullptr)
+            stemThumbnails[(size_t) i]->clear();
+        stemMuteButtons[(size_t) i].setEnabled (false);
+        stemSoloButtons[(size_t) i].setEnabled (false);
+    }
+    playStemsButton.setEnabled (false);
+
+    // Keep FL Studio's preview transports and UI controls idle while the
+    // external AI process is using system resources.
     loadButton.setEnabled (false);
     separateButton.setEnabled (false);
+    playSourceButton.setEnabled (false);
+    rangeButton.setEnabled (false);
+    qualityBox.setEnabled (false);
+    for (auto& button : stemExportButtons)
+        button.setEnabled (false);
+
     statusLabel.setText (rangeSelected
         ? "PROCESSING SELECTED SECTION  |  AI STEM SEPARATION RUNNING"
         : "PROCESSING FULL TRACK  |  AI STEM SEPARATION RUNNING",
@@ -567,6 +588,11 @@ void MIRStemSplitterAudioProcessorEditor::timerCallback()
             separationPending = false;
             loadButton.setEnabled (true);
             separateButton.setEnabled (true);
+            playSourceButton.setEnabled (true);
+            rangeButton.setEnabled (true);
+            qualityBox.setEnabled (true);
+            for (auto& button : stemExportButtons)
+                button.setEnabled (true);
 
             if (workerProcess.getExitCode() == 0 && allRequestedStemsExist())
             {
@@ -585,6 +611,7 @@ void MIRStemSplitterAudioProcessorEditor::timerCallback()
                         ? log.loadFileAsString().trim().substring (juce::jmax (0, log.loadFileAsString().length() - 180))
                         : "Worker stopped unexpectedly. Exit code "
                             + juce::String ((int) workerProcess.getExitCode());
+                playStemsButton.setEnabled (false);
                 statusLabel.setText ("SEPARATION FAILED  |  " + message.replaceCharacters ("\r\n", "  "),
                                      juce::dontSendNotification);
             }
