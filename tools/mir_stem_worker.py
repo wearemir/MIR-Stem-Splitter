@@ -213,14 +213,16 @@ def analyse_to_file(input_file: Path, output_dir: Path) -> dict:
 
 def make_demucs_args(input_file: Path, work_dir: Path, device: str, quality: str) -> list[str]:
     if quality == "fast":
+        # Lowest-resource option for older GPUs and smaller PCs.
         model, segment, shifts, overlap = "mdx_q", "6", "0", "0.05"
     elif quality == "maximum":
-        model, segment, shifts, overlap = "htdemucs", "6", "1", "0.25"
+        # Fine-tuned ensemble for users who can accept the longest render.
+        model, segment, shifts, overlap = "htdemucs_ft", "5", "1", "0.20"
     else:
-        model, segment, shifts, overlap = "mdx_q", "8", "0", "0.10"
+        # Non-quantised model is a clear quality step up from mdx_q.
+        # Shorter segments limit peak VRAM use on 4 GB graphics cards.
+        model, segment, shifts, overlap = "htdemucs", "5", "0", "0.10"
 
-    # The CPU-friendly balanced profile skips Demucs' extra time-shift pass,
-    # avoiding a substantial amount of additional CPU work.
     return [
         "-n", model, "-d", device, "--segment", segment, "--shifts", shifts,
         "--overlap", overlap, "--int24", "--clip-mode", "clamp",
@@ -239,7 +241,28 @@ def run_demucs(input_file: Path, work_dir: Path, quality: str) -> tuple[str, str
     except RuntimeError:
         pass
 
-    requested_device = "cuda" if torch.cuda.is_available() else "cpu"
+    requested_device = "cpu"
+    if torch.cuda.is_available():
+        try:
+            free_bytes, total_bytes = torch.cuda.mem_get_info()
+            free_gb = free_bytes / (1024 ** 3)
+            total_gb = total_bytes / (1024 ** 3)
+            emit(f"GPU memory available: {free_gb:.2f} GB / {total_gb:.2f} GB")
+            # FL Studio and Windows share the same GPU. Avoid starting a
+            # model that is likely to exhaust the host's remaining VRAM.
+            if free_gb >= 2.5:
+                requested_device = "cuda"
+            else:
+                emit("Using CPU to protect the DAW: less than 2.5 GB GPU memory is free.")
+        except Exception as exc:
+            emit(f"GPU memory check failed; using CPU for stability ({exc})")
+
+    if requested_device == "cuda":
+        try:
+            torch.backends.cudnn.benchmark = False
+        except Exception:
+            pass
+
     emit(f"Preparing Demucs ({quality}) on {requested_device.upper()}")
     emit(f"CPU thread limit: {CPU_THREADS}; worker priority: below normal")
     args = make_demucs_args(input_file, work_dir, requested_device, quality)
@@ -255,10 +278,10 @@ def run_demucs(input_file: Path, work_dir: Path, quality: str) -> tuple[str, str
     try:
         invoke_demucs(args)
         return args[args.index("-n") + 1], requested_device
-    except RuntimeError as exc:
+    except Exception as exc:
         if requested_device != "cuda":
             raise
-        emit(f"GPU memory/compatibility issue; retrying on CPU ({exc})")
+        emit(f"GPU inference failed; retrying on CPU to protect the DAW ({exc})")
         try:
             torch.cuda.empty_cache()
         except Exception:
