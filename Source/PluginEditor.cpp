@@ -171,7 +171,6 @@ MIRStemSplitterAudioProcessorEditor::MIRStemSplitterAudioProcessorEditor
         button.setColour (juce::TextButton::buttonOnColourId, onColour.withAlpha (0.75f));
         button.setColour (juce::TextButton::textColourOffId, white);
         button.setColour (juce::TextButton::textColourOnId, white);
-        button.setColour (juce::TextButton::outlineColourId, border);
     };
     styleButton (loadButton);
     styleButton (playSourceButton, accent);
@@ -344,6 +343,7 @@ void MIRStemSplitterAudioProcessorEditor::chooseAudio()
 
             for (int i = 0; i < 4; ++i)
             {
+                audioProcessor.clearStemPreview (i);
                 stemThumbnails[(size_t) i]->clear();
                 stemMuteButtons[(size_t) i].setToggleState (false, juce::dontSendNotification);
                 stemSoloButtons[(size_t) i].setToggleState (false, juce::dontSendNotification);
@@ -498,6 +498,9 @@ void MIRStemSplitterAudioProcessorEditor::startSeparation()
 
 void MIRStemSplitterAudioProcessorEditor::loadSeparatedStems()
 {
+    for (int i = 0; i < 4; ++i)
+        audioProcessor.clearStemPreview (i);
+
     for (int i = 0; i < 4; ++i)
     {
         const auto stemFile = outputFolder.getChildFile (stemOutputName (i));
