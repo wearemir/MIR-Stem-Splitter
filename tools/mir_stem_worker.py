@@ -45,6 +45,12 @@ DISPLAY_NAMES = {
 }
 
 
+def key_filename_token(key: str) -> str:
+    return (key.replace(" ", "-").replace("#", "sharp").replace("b", "flat")
+            .replace("/", "-"))
+
+
+
 def emit(message: str) -> None:
     print(f"MIR_STATUS: {message}", flush=True)
 
@@ -327,14 +333,17 @@ def main() -> int:
             emit("Analysing BPM and key before separation")
             analysis = analyse_to_file(input_file, output_dir)
 
+        key_token = key_filename_token(str(analysis.get("key") or "Unknown"))
+        bpm_token = int(round(float(analysis.get("bpm") or 0)))
         export_names = {
-            stem: f"{DISPLAY_NAMES[stem][:-4]}_{str(analysis.get('key', 'Unknown')).replace(' ', '-')}_{int(round(float(analysis.get('bpm') or 0)))}BPM.wav"
+            stem: f"{DISPLAY_NAMES[stem][:-4]}_{key_token}_{bpm_token}BPM.wav"
             for stem in selected_stems
         }
-        for name in export_names.values():
-            old_file = output_dir / name
-            if old_file.exists():
-                old_file.unlink()
+        # Remove stale exports from previous runs so deselected stems cannot
+        # be mistaken for the current separation.
+        for stem in STEMS:
+            for old_file in output_dir.glob(f"{DISPLAY_NAMES[stem][:-4]}_*.wav"):
+                old_file.unlink(missing_ok=True)
         if error_log.exists():
             error_log.unlink()
 
