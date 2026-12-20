@@ -46,7 +46,7 @@ private:
     bool separationPending = false;
     juce::String workerOutput;
     juce::String analysisOutput;
-    std::unique_ptr<juce::Drawable> logoDrawable;
+    juce::Image logoImage;
 
     double detectedBpm = 0.0;
     juce::String detectedKey { "Analysing..." };

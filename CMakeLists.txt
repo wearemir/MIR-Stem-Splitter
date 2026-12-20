@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(MIRStemSplitter VERSION 0.1.0)
+project(EXODUSStemSplitter VERSION 0.3.0)
 
 include(FetchContent)
 FetchContent_Declare(
@@ -10,14 +10,14 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(JUCE)
 
-juce_add_plugin(MIRStemSplitter
-  COMPANY_NAME "MIR"
+juce_add_plugin(EXODUSStemSplitter
+  COMPANY_NAME "EXODUS"
   BUNDLE_ID "com.wearemir.stemsplitter"
   PLUGIN_MANUFACTURER_CODE MIR1
   PLUGIN_CODE MSEP
   FORMATS VST3
-  PRODUCT_NAME "MIR Stem Splitter"
-  DESCRIPTION "MIR AI Stem Splitter - four stem separation"
+  PRODUCT_NAME "EXODUS Stem Splitter"
+  DESCRIPTION "EXODUS AI Stem Splitter - four stem separation"
   IS_SYNTH FALSE
   NEEDS_MIDI_INPUT FALSE
   NEEDS_MIDI_OUTPUT FALSE
@@ -26,23 +26,23 @@ juce_add_plugin(MIRStemSplitter
   COPY_PLUGIN_AFTER_BUILD FALSE
 )
 
-juce_generate_juce_header(MIRStemSplitter)
+juce_generate_juce_header(EXODUSStemSplitter)
 
-juce_add_binary_data(MIRBrandAssets SOURCES Resources/mir_logo.svg)
+juce_add_binary_data(EXODUSBrandAssets SOURCES Resources/exodus_logo.png)
 
-target_sources(MIRStemSplitter PRIVATE
+target_sources(EXODUSStemSplitter PRIVATE
   Source/PluginProcessor.cpp
   Source/PluginEditor.cpp
 )
 
-target_compile_features(MIRStemSplitter PRIVATE cxx_std_17)
-target_compile_definitions(MIRStemSplitter PUBLIC
+target_compile_features(EXODUSStemSplitter PRIVATE cxx_std_17)
+target_compile_definitions(EXODUSStemSplitter PUBLIC
   JUCE_WEB_BROWSER=0
   JUCE_USE_CURL=0
   JUCE_VST3_CAN_REPLACE_VST2=0
 )
-target_link_libraries(MIRStemSplitter PRIVATE
-  MIRBrandAssets
+target_link_libraries(EXODUSStemSplitter PRIVATE
+  EXODUSBrandAssets
   juce::juce_audio_utils
   juce::juce_audio_processors
   juce::juce_dsp

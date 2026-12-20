@@ -5,20 +5,21 @@
 
 namespace
 {
-    const juce::Colour bg       { 0xff070707 };
-    const juce::Colour panel    { 0xff121212 };
-    const juce::Colour surface  { 0xff1b1b1b };
-    const juce::Colour border   { 0xff4a4a4a };
-    const juce::Colour white    { 0xfff4f4f4 };
-    const juce::Colour muted    { 0xffa5a5a5 };
-    const juce::Colour accent   { 0xffff168b };
+    // EXODUS: soot-black surfaces, ember orange accents and blood-red highlights.
+    const juce::Colour bg       { 0xff080503 };
+    const juce::Colour panel    { 0xff130c08 };
+    const juce::Colour surface  { 0xff21110b };
+    const juce::Colour border   { 0xff63301b };
+    const juce::Colour white    { 0xffffeadc };
+    const juce::Colour muted    { 0xffbc8c6c };
+    const juce::Colour accent   { 0xffff4b1f };
 
     const juce::Colour trackColours[]
     {
-        juce::Colour (0xffff168b),
-        juce::Colour (0xffff9a28),
-        juce::Colour (0xff24d7df),
-        juce::Colour (0xffb044ff)
+        juce::Colour (0xffff4b1f),
+        juce::Colour (0xffff8b24),
+        juce::Colour (0xffe5aa42),
+        juce::Colour (0xffc63d26)
     };
 
     void drawWave (juce::Graphics& g, juce::Rectangle<float> r, juce::Colour c, int seed)
@@ -163,9 +164,8 @@ MIRStemSplitterAudioProcessorEditor::MIRStemSplitterAudioProcessorEditor
         };
     }
 
-    const auto logoSvg = juce::String::fromUTF8 (BinaryData::mir_logo_svg, BinaryData::mir_logo_svgSize);
-    if (auto xml = juce::XmlDocument::parse (logoSvg))
-        logoDrawable = juce::Drawable::createFromSVG (*xml);
+    logoImage = juce::ImageFileFormat::loadFrom (
+        BinaryData::exodus_logo_png, (size_t) BinaryData::exodus_logo_pngSize);
 
     auto styleButton = [] (juce::TextButton& button, juce::Colour onColour = accent)
     {
@@ -289,17 +289,29 @@ juce::File MIRStemSplitterAudioProcessorEditor::findWorkerExecutable() const
 {
     const auto programFiles = juce::SystemStats::getEnvironmentVariable (
         "ProgramW6432", "C:\\Program Files");
-    const auto standardWorker = juce::File (programFiles)
-        .getChildFile ("MIR").getChildFile ("Stem Splitter")
-        .getChildFile ("Worker").getChildFile ("MIRStemWorker.exe");
-    if (standardWorker.existsAsFile())
-        return standardWorker;
+    const juce::File programFilesRoot (programFiles);
+    const juce::File workerCandidates[]
+    {
+        programFilesRoot.getChildFile ("EXODUS").getChildFile ("Stem Splitter")
+            .getChildFile ("Worker").getChildFile ("EXODUSStemWorker.exe"),
+        // Existing MIR installs keep their previous application folder during an upgrade.
+        programFilesRoot.getChildFile ("MIR").getChildFile ("Stem Splitter")
+            .getChildFile ("Worker").getChildFile ("EXODUSStemWorker.exe"),
+        // Backwards-compatible fallback for an older pre-rebrand package.
+        programFilesRoot.getChildFile ("MIR").getChildFile ("Stem Splitter")
+            .getChildFile ("Worker").getChildFile ("MIRStemWorker.exe")
+    };
+    for (const auto& candidate : workerCandidates)
+        if (candidate.existsAsFile())
+            return candidate;
 
-    const auto hostApplication = juce::File::getSpecialLocation (juce::File::currentApplicationFile);
-    return hostApplication.getParentDirectory()
-        .getChildFile ("Plugins").getChildFile ("Fruity")
-        .getChildFile ("Generators").getChildFile ("Stem Splitter")
-        .getChildFile ("Worker").getChildFile ("MIRStemWorker.exe");
+    const auto hostWorkerFolder = juce::File::getSpecialLocation (juce::File::currentApplicationFile)
+        .getParentDirectory().getChildFile ("Plugins").getChildFile ("Fruity")
+        .getChildFile ("Generators").getChildFile ("Stem Splitter").getChildFile ("Worker");
+    const auto newHostWorker = hostWorkerFolder.getChildFile ("EXODUSStemWorker.exe");
+    if (newHostWorker.existsAsFile())
+        return newHostWorker;
+    return hostWorkerFolder.getChildFile ("MIRStemWorker.exe");
 }
 
 juce::String MIRStemSplitterAudioProcessorEditor::stemName (int index) const
@@ -353,10 +365,10 @@ void MIRStemSplitterAudioProcessorEditor::chooseAudio()
             analysisLabel.setText ("ANALYSING BPM / KEY...", juce::dontSendNotification);
 
             analysisFolder = juce::File::getSpecialLocation (juce::File::tempDirectory)
-                .getChildFile ("MIR_TrackAnalysis").getChildFile (file.getFileNameWithoutExtension());
+                .getChildFile ("EXODUS_TrackAnalysis").getChildFile (file.getFileNameWithoutExtension());
             analysisFolder.createDirectory();
             outputFolder = file.getParentDirectory().getChildFile (
-                file.getFileNameWithoutExtension() + "_MIR_Stems");
+                file.getFileNameWithoutExtension() + "_EXODUS_Stems");
             beginTrackAnalysis();
 
             for (int i = 0; i < 4; ++i)
@@ -389,7 +401,7 @@ void MIRStemSplitterAudioProcessorEditor::beginTrackAnalysis()
     arguments.add ("--input"); arguments.add (selectedAudioFile.getFullPathName());
     arguments.add ("--output"); arguments.add (analysisFolder.getFullPathName());
     arguments.add ("--analyse-only");
-    const auto analysisLog = analysisFolder.getChildFile ("MIR-analysis.log");
+    const auto analysisLog = analysisFolder.getChildFile ("EXODUS-analysis.log");
     arguments.add ("--log-file");
     arguments.add (analysisLog.getFullPathName());
     analysisOutput.clear();
@@ -409,7 +421,7 @@ void MIRStemSplitterAudioProcessorEditor::finishTrackAnalysis()
         detectedKey = "Unknown";
         detectedBpm = 0.0;
         analysisLabel.setText ("BPM --  |  KEY UNKNOWN", juce::dontSendNotification);
-        auto log = analysisFolder.getChildFile ("MIR-analysis.log");
+        auto log = analysisFolder.getChildFile ("EXODUS-analysis.log");
         const auto detail = log.existsAsFile()
             ? log.loadFileAsString().trim().substring (
                 juce::jmax (0, (int) log.loadFileAsString().length() - 120))
@@ -435,7 +447,7 @@ void MIRStemSplitterAudioProcessorEditor::finishTrackAnalysis()
                            + "  |  KEY " + detectedKey, juce::dontSendNotification);
 
     const auto bpmText = detectedBpm > 0.0 ? juce::String ((int) std::round (detectedBpm)) : "Unknown";
-    const auto folderSuffix = "_" + sanitiseKeyForFilename (detectedKey) + "_" + bpmText + "BPM_MIR_Stems";
+    const auto folderSuffix = "_" + sanitiseKeyForFilename (detectedKey) + "_" + bpmText + "BPM_EXODUS_Stems";
     outputFolder = selectedAudioFile.getParentDirectory().getChildFile (
         selectedAudioFile.getFileNameWithoutExtension() + folderSuffix);
     outputFolder.createDirectory();
@@ -463,7 +475,7 @@ void MIRStemSplitterAudioProcessorEditor::startSeparation()
     const auto worker = findWorkerExecutable();
     if (! worker.existsAsFile())
     {
-        statusLabel.setText ("AI WORKER NOT INSTALLED  |  INSTALL THE MIR SETUP PACKAGE",
+        statusLabel.setText ("AI WORKER NOT INSTALLED  |  INSTALL THE EXODUS SETUP PACKAGE",
                              juce::dontSendNotification);
         return;
     }
@@ -503,7 +515,7 @@ void MIRStemSplitterAudioProcessorEditor::startSeparation()
         arguments.add ("--key"); arguments.add (detectedKey);
     }
 
-    const auto workerLog = outputFolder.getChildFile ("MIR-worker.log");
+    const auto workerLog = outputFolder.getChildFile ("EXODUS-worker.log");
     arguments.add ("--log-file");
     arguments.add (workerLog.getFullPathName());
     workerOutput.clear();
@@ -604,7 +616,7 @@ void MIRStemSplitterAudioProcessorEditor::timerCallback()
             else
             {
                 auto error = outputFolder.getChildFile ("MIR-separation-error.txt");
-                auto log = outputFolder.getChildFile ("MIR-worker.log");
+                auto log = outputFolder.getChildFile ("EXODUS-worker.log");
                 auto message = error.existsAsFile()
                     ? error.loadFileAsString().substring (0, 180)
                     : log.existsAsFile()
@@ -732,21 +744,21 @@ void MIRStemSplitterAudioProcessorEditor::paint (juce::Graphics& g)
     const auto layout = makeEditorLayout (getLocalBounds());
 
     // The real MIR SVG remains centred in the top header, without a badge or frame.
-    g.setColour (juce::Colour (0xff090909));
+    g.setColour (bg);
     g.fillRect (layout.header);
     g.setColour (border);
     g.drawHorizontalLine (layout.header.getBottom() - 1, 18.0f, (float) getWidth() - 18.0f);
-    if (logoDrawable != nullptr)
+    if (logoImage.isValid())
     {
-        const auto logoArea = juce::Rectangle<float> ((float) getWidth() * 0.5f - 66.0f,
-                                                       (float) layout.header.getY() + 3.0f,
-                                                       132.0f, (float) layout.header.getHeight() - 6.0f);
-        logoDrawable->drawWithin (g, logoArea,
-            juce::RectanglePlacement::centred | juce::RectanglePlacement::onlyReduceInSize, 1.0f);
+        const auto logoArea = juce::Rectangle<int> (getWidth() / 2 - 152,
+                                                     layout.header.getY() + 8,
+                                                     304, layout.header.getHeight() - 16);
+        g.drawImageWithin (logoImage, logoArea,
+            juce::RectanglePlacement::centred | juce::RectanglePlacement::onlyReduceInSize);
     }
-    g.setColour (muted);
-    g.setFont (juce::Font (10.5f, juce::Font::bold));
-    g.drawText ("MIR  /  STEM SPLITTER", 20, 7, 220, 18, juce::Justification::left);
+    g.setColour (accent);
+    g.setFont (juce::Font ("Georgia", 10.5f, juce::Font::bold));
+    g.drawText ("EXODUS  /  STEM SPLITTER", 20, 7, 250, 18, juce::Justification::left);
     g.drawText ("VST3  /  FOUR STEMS", getWidth() - 236, 7, 216, 18, juce::Justification::right);
 
     // Source waveform: the file's actual audio thumbnail, with an editable range and playhead.
@@ -805,7 +817,7 @@ void MIRStemSplitterAudioProcessorEditor::paint (juce::Graphics& g)
     g.drawRoundedRectangle (layout.controlsPanel.toFloat(), 8.0f, 1.2f);
     g.setColour (white);
     g.setFont (juce::Font (12.0f, juce::Font::bold));
-    g.drawText ("AI STEM SEPARATION", layout.controlsPanel.getX() + 18,
+    g.drawText ("EXODUS STEM SEPARATION", layout.controlsPanel.getX() + 18,
                 layout.controlsPanel.getY() + 7, 260, 18, juce::Justification::left);
     g.setColour (muted);
     g.setFont (juce::Font (10.5f));

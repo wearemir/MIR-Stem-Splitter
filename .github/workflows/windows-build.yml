@@ -1,4 +1,4 @@
-name: MIR Stem Splitter Windows Build
+name: EXODUS Stem Splitter Windows Build
 
 on:
   workflow_dispatch:
@@ -37,10 +37,10 @@ jobs:
         shell: pwsh
         run: python -m pip install numpy==1.26.4 demucs==4.0.1 diffq soundfile==0.12.1 pyinstaller==6.11.1
 
-      - name: Package the MIR AI worker and add FFmpeg tools
+      - name: Package the EXODUS AI worker and add FFmpeg tools
         shell: pwsh
         run: |
-          pyinstaller --noconfirm --clean --onedir --console --name MIRStemWorker --collect-all torch --collect-all torchaudio --collect-all numpy --collect-all soundfile --collect-all demucs --collect-all diffq --collect-all dora --collect-all julius --collect-all openunmix --collect-all lameenc --hidden-import=numpy.core.multiarray tools/mir_stem_worker.py
+          pyinstaller --noconfirm --clean --onedir --console --name EXODUSStemWorker --collect-all torch --collect-all torchaudio --collect-all numpy --collect-all soundfile --collect-all demucs --collect-all diffq --collect-all dora --collect-all julius --collect-all openunmix --collect-all lameenc --hidden-import=numpy.core.multiarray tools/mir_stem_worker.py
           if ($LASTEXITCODE -ne 0) { throw "PyInstaller failed." }
 
           # Demucs requires BOTH ffmpeg.exe (decode) and ffprobe.exe (metadata).
@@ -56,19 +56,19 @@ jobs:
           if (-not $ffmpeg -or -not $ffprobe) { throw "The FFmpeg archive did not contain both ffmpeg.exe and ffprobe.exe." }
           if ($ffmpeg.DirectoryName -ne $ffprobe.DirectoryName) { throw "FFmpeg tools were not found in the same bin directory." }
 
-          Copy-Item -Path (Join-Path $ffmpeg.DirectoryName "*") -Destination "dist/MIRStemWorker" -Recurse -Force
-          if (-not (Test-Path "dist/MIRStemWorker/ffmpeg.exe")) { throw "Bundled ffmpeg.exe is missing." }
-          if (-not (Test-Path "dist/MIRStemWorker/ffprobe.exe")) { throw "Bundled ffprobe.exe is missing." }
+          Copy-Item -Path (Join-Path $ffmpeg.DirectoryName "*") -Destination "dist/EXODUSStemWorker" -Recurse -Force
+          if (-not (Test-Path "dist/EXODUSStemWorker/ffmpeg.exe")) { throw "Bundled ffmpeg.exe is missing." }
+          if (-not (Test-Path "dist/EXODUSStemWorker/ffprobe.exe")) { throw "Bundled ffprobe.exe is missing." }
 
           @"
-          MIR Stem Splitter includes the FFmpeg 9.1 Windows x64 LGPL shared build.
+          EXODUS Stem Splitter includes the FFmpeg 9.1 Windows x64 LGPL shared build.
           Upstream build project: https://github.com/FFmpeg-Builds/FFmpeg-Builds
           FFmpeg source: https://github.com/FFmpeg/FFmpeg/tree/n9.1
           License and notices: see the FFmpeg source repository and the LGPL license.
-          "@ | Set-Content -Path "dist/MIRStemWorker/FFMPEG-LICENSE-AND-SOURCE.txt" -Encoding UTF8
+          "@ | Set-Content -Path "dist/EXODUSStemWorker/FFMPEG-LICENSE-AND-SOURCE.txt" -Encoding UTF8
 
-          & "dist/MIRStemWorker/MIRStemWorker.exe" --self-test
-          if ($LASTEXITCODE -ne 0) { throw "MIR AI worker self-test failed." }
+          & "dist/EXODUSStemWorker/EXODUSStemWorker.exe" --self-test
+          if ($LASTEXITCODE -ne 0) { throw "EXODUS AI worker self-test failed." }
 
       - name: Run BPM and key analysis smoke test
         shell: pwsh
@@ -78,14 +78,14 @@ jobs:
           python tools/create_smoke_test_wav.py $testInput --seconds 10
           if ($LASTEXITCODE -ne 0) { throw "Could not generate the test audio." }
 
-          & "dist/MIRStemWorker/MIRStemWorker.exe" --input $testInput --output $analysisOutput --analyse-only
+          & "dist/EXODUSStemWorker/EXODUSStemWorker.exe" --input $testInput --output $analysisOutput --analyse-only
           if ($LASTEXITCODE -ne 0) { throw "BPM/key analysis failed." }
           $analysis = Get-Content (Join-Path $analysisOutput "MIR-analysis.json") | ConvertFrom-Json
           if ([double]$analysis.bpm -lt 110 -or [double]$analysis.bpm -gt 130) {
             throw "Expected the 120 BPM smoke fixture to analyse near 120 BPM, got $($analysis.bpm)."
           }
           if ([string]::IsNullOrWhiteSpace($analysis.key)) { throw "Key analysis did not return a key." }
-          Write-Host "MIR_ANALYSIS_TEST_OK: $($analysis.bpm) BPM / $($analysis.key)"
+          Write-Host "EXODUS_ANALYSIS_TEST_OK: $($analysis.bpm) BPM / $($analysis.key)"
 
       - name: Run four-stem separation and range-selection smoke tests
         shell: pwsh
@@ -95,7 +95,7 @@ jobs:
           $analysisOutput = Join-Path $env:RUNNER_TEMP "mir-smoke-analysis"
           $analysis = Get-Content (Join-Path $analysisOutput "MIR-analysis.json") | ConvertFrom-Json
 
-          & "dist/MIRStemWorker/MIRStemWorker.exe" --input $testInput --output $testOutput --quality fast --bpm $analysis.bpm --key $analysis.key
+          & "dist/EXODUSStemWorker/EXODUSStemWorker.exe" --input $testInput --output $testOutput --quality fast --bpm $analysis.bpm --key $analysis.key
           if ($LASTEXITCODE -ne 0) { throw "Demucs could not separate the smoke-test audio." }
 
           foreach ($name in @("Vocals", "Drums", "Bass", "Other")) {
@@ -105,10 +105,10 @@ jobs:
           }
           $fullMetadata = Get-Content (Join-Path $testOutput "MIR-separation.json") | ConvertFrom-Json
           if ($fullMetadata.selected_stems.Count -ne 4) { throw "Full separation metadata did not list four stems." }
-          Write-Host "MIR_SMOKE_TEST_OK: all four tagged stems created."
+          Write-Host "EXODUS_SMOKE_TEST_OK: all four tagged stems created."
 
           $rangeOutput = Join-Path $env:RUNNER_TEMP "mir-range-stems"
-          & "dist/MIRStemWorker/MIRStemWorker.exe" --input $testInput --output $rangeOutput --quality fast --start 2 --end 8 --stems vocals,bass --bpm $analysis.bpm --key $analysis.key
+          & "dist/EXODUSStemWorker/EXODUSStemWorker.exe" --input $testInput --output $rangeOutput --quality fast --start 2 --end 8 --stems vocals,bass --bpm $analysis.bpm --key $analysis.key
           if ($LASTEXITCODE -ne 0) { throw "Selected-range separation failed." }
           foreach ($name in @("Vocals", "Bass")) {
             if (-not (Get-ChildItem -Path $rangeOutput -Filter "$($name)_*.wav")) { throw "Missing selected range stem: $name." }
@@ -117,7 +117,7 @@ jobs:
           if (Get-ChildItem -Path $rangeOutput -Filter "Other_*.wav") { throw "Unselected Other stem was exported." }
           $rangeMetadata = Get-Content (Join-Path $rangeOutput "MIR-separation.json") | ConvertFrom-Json
           if ($rangeMetadata.selection_start_seconds -ne 2 -or $rangeMetadata.selection_end_seconds -ne 8) { throw "Range metadata is incorrect." }
-          Write-Host "MIR_RANGE_TEST_OK: selected range and selected stem exports."
+          Write-Host "EXODUS_RANGE_TEST_OK: selected range and selected stem exports."
 
       - name: Configure JUCE project
         shell: pwsh
@@ -133,15 +133,15 @@ jobs:
           $plugin = Get-ChildItem -Path build -Recurse -Directory -Filter "*.vst3" | Select-Object -First 1
           if (-not $plugin) { throw "VST3 bundle was not produced." }
 
-          $pluginDest = "packaging/app/MIR Stem Splitter.vst3"
+          $pluginDest = "packaging/app/EXODUS Stem Splitter.vst3"
           $workerDest = "packaging/app/Worker"
           New-Item -ItemType Directory -Force -Path $pluginDest | Out-Null
           New-Item -ItemType Directory -Force -Path $workerDest | Out-Null
 
           Copy-Item -Path "$($plugin.FullName)/*" -Destination $pluginDest -Recurse -Force
-          Copy-Item -Path "dist/MIRStemWorker/*" -Destination $workerDest -Recurse -Force
+          Copy-Item -Path "dist/EXODUSStemWorker/*" -Destination $workerDest -Recurse -Force
 
-          if (-not (Test-Path "$workerDest/MIRStemWorker.exe")) { throw "MIRStemWorker.exe missing from installer." }
+          if (-not (Test-Path "$workerDest/EXODUSStemWorker.exe")) { throw "EXODUSStemWorker.exe missing from installer." }
           if (-not (Test-Path "$workerDest/ffmpeg.exe")) { throw "ffmpeg.exe missing from installer." }
           if (-not (Test-Path "$workerDest/ffprobe.exe")) { throw "ffprobe.exe missing from installer." }
 
@@ -159,12 +159,12 @@ jobs:
         run: |
           & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "packaging/MIR-Setup.iss"
           if ($LASTEXITCODE -ne 0) { throw "Inno Setup compilation failed." }
-          if (-not (Test-Path "packaging/output/MIR-Stem-Splitter-Setup.exe")) { throw "Installer EXE was not produced." }
+          if (-not (Test-Path "packaging/output/EXODUS-Stem-Splitter-Setup.exe")) { throw "Installer EXE was not produced." }
 
-      - name: Upload MIR installer
+      - name: Upload EXODUS installer
         uses: actions/upload-artifact@v4
         with:
-          name: MIR-Stem-Splitter-Setup-Windows-x64
-          path: packaging/output/MIR-Stem-Splitter-Setup.exe
+          name: EXODUS-Stem-Splitter-Setup-Windows-x64
+          path: packaging/output/EXODUS-Stem-Splitter-Setup.exe
           if-no-files-found: error
           retention-days: 14
